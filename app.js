@@ -178,12 +178,6 @@ function refreshWizard() {
   if (bar.hidden) return;
 
   steps.forEach((s, i) => {
-    if (i) {
-      const arrow = document.createElement("span");
-      arrow.className = "arrow";
-      arrow.setAttribute("aria-hidden", "true");
-      bar.appendChild(arrow);
-    }
     const btn = document.createElement("button");
     const done = i < idx;
     btn.type = "button";
@@ -268,6 +262,8 @@ function toast(msg, type, control) {
   const el = document.createElement("div");
   el.className = "toast" + (type ? " " + type : "");
   el.textContent = msg;
+  $("toastAlert").replaceChildren(); // one toast at a time, so they never pile up over the buttons
+  $("toastLog").replaceChildren();
   $(type === "error" ? "toastAlert" : "toastLog").appendChild(el);
   if (type === "error" && control) showError(control, msg);
   setTimeout(() => {
@@ -377,38 +373,63 @@ function loadImageFile(file) {
   img.src = url;
 }
 
-// Generate a built-in demo image so users can try the app instantly.
+// Smooth value noise in [0, 1), seeded so the demo picture is the same on every visit.
+function valueNoise(seed) {
+  const grid = new Float32Array(65536);
+  for (let i = 0; i < grid.length; i++) {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    grid[i] = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  const at = (x, y) => grid[((y & 255) << 8) | (x & 255)];
+  const ease = (t) => t * t * (3 - 2 * t);
+  const layer = (x, y) => {
+    const xi = Math.floor(x), yi = Math.floor(y), u = ease(x - xi), v = ease(y - yi);
+    return (at(xi, yi) * (1 - u) + at(xi + 1, yi) * u) * (1 - v) + (at(xi, yi + 1) * (1 - u) + at(xi + 1, yi + 1) * u) * v;
+  };
+  return (x, y) => {
+    let sum = 0, total = 0;
+    for (let i = 0, f = 1, amp = 1; i < 5; i++, f *= 2, amp /= 2) { sum += amp * layer(x * f + i * 17.3, y * f); total += amp; }
+    return sum / total;
+  };
+}
+
+// The built-in demo picture: hills after sunset, drawn rather than shipped as a file.
 function drawDemoCanvas() {
   const w = 480, h = 360;
   const cvs = document.createElement("canvas");
   cvs.width = w; cvs.height = h;
   const c = cvs.getContext("2d", { willReadFrequently: true });
-  // synthwave sky gradient
-  const sky = c.createLinearGradient(0, 0, 0, h);
-  sky.addColorStop(0, "#1a0833");
-  sky.addColorStop(0.55, "#3a0d5c");
-  sky.addColorStop(0.75, "#f82bd6");
-  sky.addColorStop(1, "#f8bf0c");
-  c.fillStyle = sky; c.fillRect(0, 0, w, h);
-  // sun
-  const sun = c.createRadialGradient(w / 2, h * 0.62, 10, w / 2, h * 0.62, 120);
-  sun.addColorStop(0, "#f8eeb0"); sun.addColorStop(1, "rgba(255,43,214,0)");
-  c.fillStyle = sun; c.beginPath(); c.arc(w / 2, h * 0.62, 120, 0, Math.PI * 2); c.fill();
-  // sun stripes
-  c.fillStyle = "#1a0833";
-  for (let y = h * 0.55; y < h * 0.75; y += 10) c.fillRect(w / 2 - 120, y, 240, 4);
-  // grid floor
-  c.strokeStyle = "rgba(12,240,248,0.7)"; c.lineWidth = 1;
-  const hz = h * 0.72;
-  for (let i = -10; i <= 10; i++) { c.beginPath(); c.moveTo(w / 2 + i * 24, hz); c.lineTo(w / 2 + i * 120, h); c.stroke(); }
-  for (let y = hz; y < h; y += 12) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
-  // skyline silhouette
-  c.fillStyle = "#100a1c";
-  for (let x = 0; x < w; x += 34) { const bh = 40 + (Math.sin(x) + 1) * 45; c.fillRect(x, hz - bh, 26, bh); }
-  // Film grain: real photos carry sensor noise, which is why their LSB plane looks like static.
-  // The palette above stays clear of 0 and 255 so the grain never clips and every low bit randomizes.
-  const px = c.getImageData(0, 0, w, h);
-  for (let i = 0; i < px.data.length; i++) if (i % 4 !== 3) px.data[i] += Math.round((Math.random() - 0.5) * 6);
+  const px = c.createImageData(w, h);
+  const noise = valueNoise(17);
+  const sky = [[26, 20, 58], [74, 40, 104], [176, 74, 128], [236, 150, 112]];
+  const hills = [ // far to near
+    { base: 0.62, height: 0.12, width: 142, rgb: [112, 58, 112], haze: 26 },
+    { base: 0.72, height: 0.13, width: 105, rgb: [66, 38, 84], haze: 26 },
+    { base: 0.86, height: 0.10, width: 75, rgb: [28, 20, 44], haze: 0 }
+  ];
+  for (let x = 0; x < w; x++) {
+    const tops = hills.map((l, k) => h * (l.base - l.height * (noise(x / l.width + k * 37, k * 8.1) - 0.5) * 2));
+    for (let y = 0; y < h; y++) {
+      let k = 2;
+      while (k >= 0 && y < tops[k]) k--; // nearest hill covering this pixel, or -1 for sky
+      let rgb;
+      if (k < 0) {
+        const cloud = noise(x / 120, y / 24 + 60) - 0.5;
+        const t = Math.max(0, Math.min(2.999, (y / h / 0.62 + cloud * 0.35) * 3)), band = Math.floor(t);
+        rgb = sky[band].map((v, i) => v + (sky[band + 1][i] - v) * (t - band) + cloud * 26);
+      } else {
+        const add = (noise(x / (k === 2 ? 3 : 10) + k * 30, y / 10 + 20) - 0.5) * 30 + hills[k].haze * Math.min(1, (y - tops[k]) / 80);
+        rgb = hills[k].rgb.map((v) => v + add);
+      }
+      // Film grain: real photos carry sensor noise, which is why their LSB plane looks like static.
+      // Clamping clear of 0 and 255 leaves every value room to move by 1 either way.
+      const i = (y * w + x) * 4;
+      for (let n = 0; n < 3; n++) px.data[i + n] = Math.max(6, Math.min(249, Math.round(rgb[n] + (Math.random() + Math.random() - 1) * 8)));
+      px.data[i + 3] = 255;
+    }
+  }
   c.putImageData(px, 0, 0);
   return cvs;
 }
@@ -520,7 +541,7 @@ function renderAscii() {
     for (let y = 0; y < built.lines.length; y++) {
       const line = Array.from(built.lines[y]);
       for (let x = 0; x < line.length; x++) {
-        const color = x < line.length / 2 ? "var(--decor)" : "var(--accent)";
+        const color = x < line.length / 2 ? "var(--data)" : "var(--accent)";
         html += `<span style="color:${color};text-shadow:0 0 6px ${color}">${escapeHtml(line[x])}</span>`;
       }
       html += "\n";
@@ -750,7 +771,6 @@ function bindDemo() {
       out.textContent = "Deriving the key and reading the hidden bits…";
       try {
         const msg = await openPayloadKeyed(demo.stego, $("demoPassword").value);
-        void out.offsetWidth; // restart the reveal animation on repeat reveals
         out.textContent = msg;
         out.classList.add("revealed");
       } catch (err) {

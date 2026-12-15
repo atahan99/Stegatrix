@@ -516,17 +516,17 @@ function buildHtmlArtifact(asciiText, payload) {
   return `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Stegatrix Artifact</title>
 <style>
-body{background:#05000f;color:#00f5ff;font-family:monospace;margin:0;padding:24px}
-h1{color:#ff2bd6;text-shadow:0 0 10px #ff2bd6}
-pre{white-space:pre;font-size:8px;line-height:1;text-shadow:0 0 4px #00f5ff;overflow:auto}
-.note{color:#91a4b7;font-size:12px;margin-top:20px;border-top:1px solid #234;padding-top:12px}
+body{background:#0a0713;color:#4de8f4;font-family:monospace;margin:0;padding:24px}
+h1{color:#eef3f8;font:700 20px system-ui,sans-serif}
+pre{white-space:pre;font-size:8px;line-height:1;overflow:auto}
+.note{color:#a6aec2;font:14px/1.5 system-ui,sans-serif;margin-top:20px}
 </style></head>
 <body>
-<h1>STEGATRIX ARTIFACT</h1>
+<h1>Stegatrix</h1>
 <pre>${asciiEsc}</pre>
 <script type="application/json" id="${HTML_PAYLOAD_ID}">${payloadJson}<\/script>
 <div class="note">
-  <p>An encrypted payload is embedded in the script tag with id "${HTML_PAYLOAD_ID}".</p>
+  <p>A payload is embedded in the script tag with id "${HTML_PAYLOAD_ID}".</p>
   <p>To recover: open Stegatrix, choose Recover a message, load this HTML file,
   then enter the password or key it was hidden with.</p>
 </div>
