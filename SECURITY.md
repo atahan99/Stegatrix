@@ -1,6 +1,6 @@
 # Security
 
-Stegatrix is a personal project and has not been independently audited. Don't rely on it where being wrong would put someone at risk. The [threat model](README.md#threat-model) lists what it does and doesn't protect.
+Stegatrix is a personal project and has not been independently audited. Don't rely on it where being wrong would put someone at risk. The [threat model](docs/threat-model.md) lists what it does and doesn't protect.
 
 ## Reporting a vulnerability
 
