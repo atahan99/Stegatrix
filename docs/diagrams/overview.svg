@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 290" role="img" aria-labelledby="t d" font-family="Geist,system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif">
+<title id="t">How Stegatrix hides and recovers a message</title>
+<desc id="d">Hide: the message and password go through AES-256-GCM to make a payload, which is hidden in a PNG, ASCII, HTML or zero-width carrier. Recover runs the same steps backwards with the same password.</desc>
+<defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L8 4L0 8z" fill="#a6aec2"/></marker></defs>
+<rect width="960" height="290" rx="12" fill="#0a0713"/>
+<text x="30" y="38" text-anchor="start" font-size="16" font-weight="600" fill="#4de8f4">Hide</text>
+<rect x="30" y="54" width="150" height="70" rx="8" fill="#15101f" stroke="#6f6a8a" stroke-width="1.5"/>
+<text x="105.0" y="86" text-anchor="middle" font-size="17" font-weight="600" fill="#eef3f8">Message</text>
+<text x="105.0" y="106" text-anchor="middle" font-size="14" fill="#a6aec2">and password</text>
+<path d="M180 89H226" fill="none" stroke="#a6aec2" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="228" y="54" width="170" height="70" rx="8" fill="#15101f" stroke="#4de8f4" stroke-width="1.5"/>
+<text x="313.0" y="86" text-anchor="middle" font-size="17" font-weight="600" fill="#eef3f8">Encrypt</text>
+<text x="313.0" y="106" text-anchor="middle" font-size="14" fill="#a6aec2">AES-256-GCM</text>
+<path d="M398 89H444" fill="none" stroke="#a6aec2" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="446" y="54" width="170" height="70" rx="8" fill="#15101f" stroke="#ff5cd6" stroke-width="1.5"/>
+<text x="531.0" y="86" text-anchor="middle" font-size="17" font-weight="600" fill="#eef3f8">Payload</text>
+<text x="531.0" y="106" text-anchor="middle" font-size="14" fill="#a6aec2">unreadable bytes</text>
+<path d="M616 89H662" fill="none" stroke="#a6aec2" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="664" y="54" width="266" height="70" rx="8" fill="#15101f" stroke="#4de8f4" stroke-width="1.5"/>
+<text x="797.0" y="86" text-anchor="middle" font-size="17" font-weight="600" fill="#eef3f8">Hide in a carrier</text>
+<text x="797.0" y="106" text-anchor="middle" font-size="14" fill="#a6aec2">PNG, ASCII, HTML or zero-width</text>
+<path d="M797 124V174" fill="none" stroke="#a6aec2" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="811" y="154" text-anchor="start" font-size="14" font-weight="400" fill="#a6aec2">share the file</text>
+<rect x="664" y="176" width="266" height="70" rx="8" fill="#15101f" stroke="#4de8f4" stroke-width="1.5"/>
+<text x="797.0" y="208" text-anchor="middle" font-size="17" font-weight="600" fill="#eef3f8">Read the carrier</text>
+<text x="797.0" y="228" text-anchor="middle" font-size="14" fill="#a6aec2">Recover finds the payload</text>
+<path d="M664 211H618" fill="none" stroke="#a6aec2" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="446" y="176" width="170" height="70" rx="8" fill="#15101f" stroke="#ff5cd6" stroke-width="1.5"/>
+<text x="531.0" y="208" text-anchor="middle" font-size="17" font-weight="600" fill="#eef3f8">Payload</text>
+<text x="531.0" y="228" text-anchor="middle" font-size="14" fill="#a6aec2">unreadable bytes</text>
+<path d="M446 211H400" fill="none" stroke="#a6aec2" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="228" y="176" width="170" height="70" rx="8" fill="#15101f" stroke="#4de8f4" stroke-width="1.5"/>
+<text x="313.0" y="208" text-anchor="middle" font-size="17" font-weight="600" fill="#eef3f8">Decrypt</text>
+<text x="313.0" y="228" text-anchor="middle" font-size="14" fill="#a6aec2">same password</text>
+<path d="M228 211H182" fill="none" stroke="#a6aec2" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="30" y="176" width="150" height="70" rx="8" fill="#15101f" stroke="#6f6a8a" stroke-width="1.5"/>
+<text x="105.0" y="208" text-anchor="middle" font-size="17" font-weight="600" fill="#eef3f8">Message</text>
+<text x="105.0" y="228" text-anchor="middle" font-size="14" fill="#a6aec2">or an error</text>
+<text x="30" y="270" text-anchor="start" font-size="16" font-weight="600" fill="#4de8f4">Recover</text>
+</svg>

@@ -1,0 +1,46 @@
+[
+  {
+    "mode": "aes",
+    "fields": {
+      "aesPassword": "correct horse — 東京"
+    },
+    "message": "meet at dawn — 東京 </script> 🔐",
+    "envelope": "{\"v\":2,\"mode\":\"aes\",\"kdf\":\"PBKDF2\",\"hash\":\"SHA-256\",\"iterations\":600000,\"salt\":\"RNpygnfUbum+2MSWE8OqsQ==\",\"iv\":\"8z0uf2qXHrptLeSf\",\"ciphertext\":\"i44HHbWms9BI9PkNH70KPvlynSzmThxK36acSGNrozqO+xgzslLeRbMY65+YPO3ZtboCLIby\"}"
+  },
+  {
+    "mode": "base64",
+    "fields": {},
+    "message": "meet at dawn — 東京 </script> 🔐",
+    "envelope": "{\"v\":2,\"mode\":\"base64\",\"data\":\"bWVldCBhdCBkYXduIOKAlCDmnbHkuqwgPC9zY3JpcHQ+IPCflJA=\"}"
+  },
+  {
+    "mode": "caesar",
+    "fields": {
+      "caesarShift": 7
+    },
+    "message": "meet at dawn — 東京 </script> 🔐",
+    "envelope": "{\"v\":2,\"mode\":\"caesar\",\"data\":\"tlla ha khdu — 東京 </zjypwa> 🔐\"}"
+  },
+  {
+    "mode": "atbash",
+    "fields": {},
+    "message": "meet at dawn — 東京 </script> 🔐",
+    "envelope": "{\"v\":2,\"mode\":\"atbash\",\"data\":\"nvvg zg wzdm — 東京 </hxirkg> 🔐\"}"
+  },
+  {
+    "mode": "vigenere",
+    "fields": {
+      "vigenereKey": "GHOST"
+    },
+    "message": "meet at dawn — 東京 </script> 🔐",
+    "envelope": "{\"v\":2,\"mode\":\"vigenere\",\"data\":\"slsl tz koog — 東京 </yjfaiz> 🔐\"}"
+  },
+  {
+    "mode": "xor",
+    "fields": {
+      "xorKey": "k3y-é"
+    },
+    "message": "meet at dawn — 東京 </script> 🔐",
+    "envelope": "{\"v\":2,\"mode\":\"xor\",\"data\":\"BlYcWePIHxMdTLTHS9H5ueNP9oKdl2+JVxwKTrHAG0dHDTM2/6M=\"}"
+  }
+]
