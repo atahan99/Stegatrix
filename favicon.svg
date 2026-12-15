@@ -1,12 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Stegatrix">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <title>Stegatrix</title>
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#00f5ff" />
-      <stop offset="1" stop-color="#ff2bd6" />
-    </linearGradient>
-  </defs>
-  <rect x="2" y="2" width="60" height="60" rx="10" fill="#05000f" stroke="url(#g)" stroke-width="2.5" />
-  <path d="M18 18 H30 V30 H18 Z M34 18 H46 V30 H34 Z M18 34 H30 V46 H18 Z M34 34 H46 V46 H34 Z" fill="none" stroke="url(#g)" stroke-width="3" />
-  <circle cx="40" cy="40" r="2.6" fill="#39ff14" />
+  <rect width="32" height="32" rx="6" fill="#0a0713"/>
+  <path fill="#4de8f4" d="M5 5h6v6H5zM13 5h6v6h-6zM21 5h6v6h-6zM5 13h6v6H5zM13 13h6v6h-6zM5 21h6v6H5zM13 21h6v6h-6zM21 21h6v6h-6z"/>
+  <path fill="#ff5cd6" d="M21 13h6v6h-6z"/>
 </svg>

@@ -19,42 +19,49 @@ function debounce(fn, ms) {
   return function (...args) { clearTimeout(t); t = setTimeout(() => fn.apply(this, args), ms); };
 }
 
-async function copyText(text, opts) {
-  if (!text) { toast("Nothing to copy yet.", "error"); return; }
+const motion = () => matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+async function copyText(text, btn) {
+  if (!text) { toast("Nothing to copy yet.", "error", btn); return; }
   try { await navigator.clipboard.writeText(text); } // clipboard is undefined outside secure contexts
-  catch (e) { toast("Copy failed.", "error"); return; }
-  if (opts.btn) {
-    const label = opts.btn.dataset.label ||= opts.btn.textContent; // a second click would otherwise read "Copied!"
-    opts.btn.textContent = "Copied!";
-    setTimeout(() => (opts.btn.textContent = label), 1200);
-  } else toast(opts.ok, "success");
+  catch (e) { toast("Copy failed.", "error", btn); return; }
+  const label = btn.dataset.label ||= btn.textContent; // a second click would otherwise read "Copied!"
+  btn.textContent = "Copied!";
+  setTimeout(() => (btn.textContent = label), 1200);
 }
 
-// Disables the button and shows `label` on it until `work` settles. Errors become a toast.
+// Disables the button and shows `label` on it until `work` settles. Errors become a toast and inline text.
 async function withBusy(btn, label, work) {
   const text = btn.textContent;
+  const focused = document.activeElement === btn;
   btn.disabled = true;
   btn.textContent = label;
   await new Promise((r) => setTimeout(r, 50)); // lets the label paint before heavy synchronous work blocks the page
   try { await work(); }
-  catch (e) { toast(e.message || "Something went wrong.", "error"); }
-  finally { btn.textContent = text; btn.disabled = false; }
+  catch (e) { toast(e.message || "Something went wrong.", "error", btn); }
+  finally {
+    btn.textContent = text; btn.disabled = false;
+    // Disabling a focused button drops focus to <body>; give it back unless the user moved on.
+    if (focused && [btn, document.body, null].includes(document.activeElement)) btn.focus();
+  }
 }
 
 function wireDropzone(zone, input, onFile) {
+  const take = (f) => { clearError(zone); onFile(f); };
   zone.addEventListener("click", () => input.click());
   zone.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); input.click(); } });
-  input.addEventListener("change", () => { if (input.files[0]) onFile(input.files[0]); input.value = ""; });
+  input.addEventListener("change", () => { if (input.files[0]) take(input.files[0]); input.value = ""; });
   ["dragover", "dragenter"].forEach((ev) => zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.add("drag"); }));
   ["dragleave", "drop"].forEach((ev) => zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.remove("drag"); }));
-  zone.addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f) onFile(f); });
+  zone.addEventListener("drop", (e) => { const f = e.dataTransfer.files[0]; if (f) take(f); });
 }
 
 function syncPanelOpts(selector, attr, activeMode, exact) {
   document.querySelectorAll(selector).forEach((el) => {
     const val = el.getAttribute(attr) || "";
     const show = exact ? val === activeMode : val.split(" ").includes(activeMode);
-    el.style.display = show ? "" : "none";
+    el.hidden = !show;
   });
 }
 
@@ -81,7 +88,7 @@ const state = {
     lineHeight: 1.0,
     theme: "mono",
     cipherMode: "aes",
-    stegoMode: "ascii"
+    stegoMode: "png"
   }
 };
 
@@ -91,13 +98,13 @@ function dropStego() {
   rev++;
   state.stegoReady = false;
   $("stegoOut").textContent = "";
+  setViewer("stego", null);
   refreshWizard();
 }
 
 function dropPayload() {
   state.encryptedPayload = "";
   $("payloadOut").textContent = "";
-  $("plainOut").textContent = "";
   updatePayloadMeta();
   updateCapacity();
   dropStego();
@@ -107,8 +114,10 @@ function dropPayload() {
 function resetSession() {
   ["secret", "caesarShift", "vigenereKey", "xorKey", "aesPassword", "importText", "decCaesar", "decKey", "decPassword"]
     .forEach((id) => { $(id).value = $(id).defaultValue; });
+  document.querySelectorAll(".pw-toggle").forEach((btn) => { $(btn.dataset.target).type = "password"; btn.setAttribute("aria-pressed", "false"); });
   dropPayload();
   setCarrier("", null, "");
+  clearErrors(document);
 }
 
 /* --- Wizard (Create / Recover stepped flow) --- */
@@ -119,7 +128,7 @@ const PATHS = {
     { id: "stego", label: "Hide" }
   ],
   recover: [
-    { id: "import", label: "Import" },
+    { id: "import", label: "Open" },
     { id: "recover", label: "Recover" }
   ]
 };
@@ -128,6 +137,7 @@ const UNLOCK = {
   cipher: () => !!state.encryptedPayload,
   import: () => !!state.extractedPayload || !!state.keyedPng
 };
+const LOCKED_WHY = { image: "Pick an image first.", cipher: "Encrypt a message first.", import: "Load a file or paste text first." };
 const wizard = { path: null, screen: "home" };
 
 function pathSteps() {
@@ -147,13 +157,10 @@ function markStegoReady() {
 function goTo(screenId) {
   wizard.screen = screenId;
   if (screenId === "home") wizard.path = null;
-  document.querySelectorAll(".screen").forEach((el) => {
-    const on = el.getAttribute("data-screen") === screenId;
-    el.classList.toggle("active", on);
-    el.hidden = !on;
-  });
+  document.querySelectorAll(".screen").forEach((el) => { el.hidden = el.dataset.screen !== screenId; });
   refreshWizard();
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  document.querySelector(`[data-screen="${screenId}"] h1`).focus({ preventScroll: true });
+  window.scrollTo({ top: 0, behavior: motion() });
 }
 
 function refreshWizard() {
@@ -166,52 +173,40 @@ function refreshWizard() {
   const btnRestart = $("btnRestart");
   const onHome = wizard.screen === "home";
 
-  if (onHome || !steps.length) {
-    bar.classList.remove("show");
-    bar.innerHTML = "";
-    nav.hidden = true;
-    return;
-  }
-
-  bar.classList.add("show");
   bar.innerHTML = "";
+  bar.hidden = nav.hidden = onHome || !steps.length;
+  if (bar.hidden) return;
+
   steps.forEach((s, i) => {
-    if (i) {
-      const arrow = document.createElement("span");
-      arrow.className = "arrow";
-      arrow.setAttribute("aria-hidden", "true");
-      bar.appendChild(arrow);
-    }
     const btn = document.createElement("button");
+    const done = i < idx;
     btn.type = "button";
-    btn.className = "step";
-    if (i === idx) btn.classList.add("active");
-    else if (i < idx) btn.classList.add("done");
-    btn.innerHTML = `<b>${i + 1}</b> ${s.label}`;
+    btn.className = "step" + (i === idx ? " active" : done ? " done" : "");
+    if (i === idx) btn.setAttribute("aria-current", "step");
+    if (done) btn.setAttribute("aria-label", `${s.label} (done)`);
+    btn.innerHTML = `<b aria-hidden="true">${done ? "\u2713" : i + 1}</b> ${s.label}`;
     btn.disabled = i > idx;
     if (i < idx) btn.addEventListener("click", () => goTo(s.id));
     bar.appendChild(btn);
   });
 
-  nav.hidden = false;
   const isLast = idx === steps.length - 1;
   btnRestart.hidden = !isLast;
   btnNext.hidden = isLast;
   btnBack.hidden = false;
 
-  if (!isLast) {
-    const unlocked = canUnlock(wizard.screen);
-    btnNext.disabled = !unlocked;
-    btnNext.title = unlocked ? "" : "Complete this step’s action first";
-  }
+  const unlocked = isLast || canUnlock(wizard.screen);
+  btnNext.disabled = !unlocked;
+  $("nextWhy").hidden = unlocked;
+  $("nextWhy").textContent = unlocked ? "" : LOCKED_WHY[wizard.screen];
 
   const showFinish = wizard.screen === "stego" && state.stegoReady;
   $("finishStrip").hidden = !showFinish;
   if (showFinish) {
     const mode = state.settings.stegoMode;
     $("finishHint").textContent = mode === "png" || mode === "html"
-      ? "Artifact downloaded. You can recover it anytime, or export extras below."
-      : "Artifact ready below. Copy or save it, then recover anytime.";
+      ? "File downloaded. To check it, choose Recover it now and open that file in the next step."
+      : "Copy or save the text above. Recover it now loads this text into Recover.";
   }
 }
 
@@ -237,17 +232,19 @@ function bindWizard() {
     else goTo(pathSteps()[idx - 1].id);
   });
   $("btnNext").addEventListener("click", () => {
-    if (!canUnlock(wizard.screen)) {
-      toast("Complete this step’s action before continuing.", "warn");
-      return;
-    }
     const idx = stepIndex(wizard.screen);
     const steps = pathSteps();
     if (idx < 0 || idx >= steps.length - 1) return;
     goTo(steps[idx + 1].id);
   });
   $("btnRestart").addEventListener("click", goHome);
-  $("gotoDecode").addEventListener("click", () => startPath("recover"));
+  // A text carrier would be wiped by the reset, so carry it over; a downloaded file has to be opened there.
+  $("gotoDecode").addEventListener("click", () => {
+    const text = /^(ascii|zw)$/.test(state.settings.stegoMode) ? $("stegoOut").textContent : "";
+    startPath("recover");
+    const payload = text && extractFromText(text);
+    if (payload) { $("importText").value = text; showExtracted(payload, "Your text is loaded. Continue to recover it."); }
+  });
   $("homeTitle").addEventListener("click", goHome);
 }
 
@@ -260,17 +257,41 @@ const CHARSETS = {
 };
 
 /* --- Toast --- */
-function toast(msg, type) {
-  const box = $("toasts");
+// Errors go to an assertive region and, given the control that failed, also stay as text beside it.
+function toast(msg, type, control) {
   const el = document.createElement("div");
   el.className = "toast" + (type ? " " + type : "");
   el.textContent = msg;
-  box.appendChild(el);
+  $("toastAlert").replaceChildren(); // one toast at a time, so they never pile up over the buttons
+  $("toastLog").replaceChildren();
+  $(type === "error" ? "toastAlert" : "toastLog").appendChild(el);
+  if (type === "error" && control) showError(control, msg);
   setTimeout(() => {
     el.style.transition = "opacity .3s";
     el.style.opacity = "0";
     setTimeout(() => el.remove(), 300);
   }, type === "error" ? 5200 : 3200);
+}
+
+// The text stays until the user retries the control (clearError) or edits anything on its screen (clearErrors).
+function showError(control, msg) {
+  const id = control.id + "Err";
+  let el = $(id);
+  if (!el) {
+    el = document.createElement("p");
+    el.id = id;
+    el.className = "field-error";
+    (control.closest(".btns, .output-head") || control).after(el);
+  }
+  el.textContent = msg;
+  control.setAttribute("aria-describedby", id);
+}
+function clearError(control) {
+  const el = $(control.id + "Err");
+  if (el) { el.remove(); control.removeAttribute("aria-describedby"); }
+}
+function clearErrors(scope) {
+  scope.querySelectorAll(".field-error").forEach((el) => clearError($(el.id.slice(0, -3))));
 }
 
 /* --- Image + ASCII --- */
@@ -290,9 +311,9 @@ function visColor(r, g, b) {
 
 // 40 MP is about 160 MB of RGBA once read back from a canvas; bigger images can crash the tab.
 const MAX_PIXELS = 40e6;
-function tooBig(img) {
+function tooBig(img, zone) {
   if (img.naturalWidth * img.naturalHeight <= MAX_PIXELS) return false;
-  toast(`That image is ${img.naturalWidth}×${img.naturalHeight}. Use one under 40 megapixels.`, "error");
+  toast(`That image is ${img.naturalWidth}×${img.naturalHeight}. Use one under 40 megapixels.`, "error", zone);
   return true;
 }
 
@@ -319,14 +340,18 @@ function measureCover(img) {
   } catch (e) { state.coverAgreement = state.cornerAgreement = 0; }
 }
 
+// The whole image at native size, flattened; callers drop it as soon as they are done.
+function readPixels(img) {
+  return flattenCrop(img, 0, 0, img.naturalWidth, img.naturalHeight).getContext("2d").getImageData(0, 0, img.naturalWidth, img.naturalHeight);
+}
+
 function showImagePreview(img, msg, file) {
-  if (tooBig(img)) return;
+  if (tooBig(img, $("dropzone"))) return;
   state.imageEl = img;
   state.coverFile = file;
   measureCover(img);
-  const p = $("previewImg");
-  p.src = img.src;
-  p.style.display = "block";
+  try { setViewer("own", renderViews(readPixels(img), [], ["image", "lsb"], 0), OWN_VIEWS); }
+  catch (e) { setViewer("own", null); }
   renderAscii();
   updateCapacity();
   dropStego();
@@ -335,52 +360,76 @@ function showImagePreview(img, msg, file) {
 
 function loadImageFile(file) {
   if (!file || !file.type || !file.type.startsWith("image/")) {
-    toast("Unsupported file type. Please choose an image.", "error");
+    toast("Unsupported file type. Please choose an image.", "error", $("dropzone"));
     return;
   }
   const url = URL.createObjectURL(file);
   const img = new Image();
   img.onload = () => {
-    if (tooBig(img)) { URL.revokeObjectURL(url); return; }
-    $("previewImg").addEventListener("load", () => URL.revokeObjectURL(url), { once: true }); // preview reuses this URL
-    showImagePreview(img, "Image loaded — forging ASCII.", file);
+    URL.revokeObjectURL(url); // a loaded image keeps its pixels
+    showImagePreview(img, "Image loaded.", file);
   };
-  img.onerror = () => { URL.revokeObjectURL(url); toast("Could not load that image.", "error"); };
+  img.onerror = () => { URL.revokeObjectURL(url); toast("Could not load that image.", "error", $("dropzone")); };
   img.src = url;
 }
 
-// Generate a built-in demo image so users can try the app instantly.
+// Smooth value noise in [0, 1), seeded so the demo picture is the same on every visit.
+function valueNoise(seed) {
+  const grid = new Float32Array(65536);
+  for (let i = 0; i < grid.length; i++) {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    grid[i] = ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  }
+  const at = (x, y) => grid[((y & 255) << 8) | (x & 255)];
+  const ease = (t) => t * t * (3 - 2 * t);
+  const layer = (x, y) => {
+    const xi = Math.floor(x), yi = Math.floor(y), u = ease(x - xi), v = ease(y - yi);
+    return (at(xi, yi) * (1 - u) + at(xi + 1, yi) * u) * (1 - v) + (at(xi, yi + 1) * (1 - u) + at(xi + 1, yi + 1) * u) * v;
+  };
+  return (x, y) => {
+    let sum = 0, total = 0;
+    for (let i = 0, f = 1, amp = 1; i < 5; i++, f *= 2, amp /= 2) { sum += amp * layer(x * f + i * 17.3, y * f); total += amp; }
+    return sum / total;
+  };
+}
+
+// The built-in demo picture: hills after sunset, drawn rather than shipped as a file.
 function drawDemoCanvas() {
   const w = 480, h = 360;
   const cvs = document.createElement("canvas");
   cvs.width = w; cvs.height = h;
   const c = cvs.getContext("2d", { willReadFrequently: true });
-  // synthwave sky gradient
-  const sky = c.createLinearGradient(0, 0, 0, h);
-  sky.addColorStop(0, "#1a0833");
-  sky.addColorStop(0.55, "#3a0d5c");
-  sky.addColorStop(0.75, "#f82bd6");
-  sky.addColorStop(1, "#f8bf0c");
-  c.fillStyle = sky; c.fillRect(0, 0, w, h);
-  // sun
-  const sun = c.createRadialGradient(w / 2, h * 0.62, 10, w / 2, h * 0.62, 120);
-  sun.addColorStop(0, "#f8eeb0"); sun.addColorStop(1, "rgba(255,43,214,0)");
-  c.fillStyle = sun; c.beginPath(); c.arc(w / 2, h * 0.62, 120, 0, Math.PI * 2); c.fill();
-  // sun stripes
-  c.fillStyle = "#1a0833";
-  for (let y = h * 0.55; y < h * 0.75; y += 10) c.fillRect(w / 2 - 120, y, 240, 4);
-  // grid floor
-  c.strokeStyle = "rgba(12,240,248,0.7)"; c.lineWidth = 1;
-  const hz = h * 0.72;
-  for (let i = -10; i <= 10; i++) { c.beginPath(); c.moveTo(w / 2 + i * 24, hz); c.lineTo(w / 2 + i * 120, h); c.stroke(); }
-  for (let y = hz; y < h; y += 12) { c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); }
-  // skyline silhouette
-  c.fillStyle = "#100a1c";
-  for (let x = 0; x < w; x += 34) { const bh = 40 + (Math.sin(x) + 1) * 45; c.fillRect(x, hz - bh, 26, bh); }
-  // Film grain: real photos carry sensor noise, which is why their LSB plane looks like static.
-  // The palette above stays clear of 0 and 255 so the grain never clips and every low bit randomizes.
-  const px = c.getImageData(0, 0, w, h);
-  for (let i = 0; i < px.data.length; i++) if (i % 4 !== 3) px.data[i] += Math.round((Math.random() - 0.5) * 6);
+  const px = c.createImageData(w, h);
+  const noise = valueNoise(17);
+  const sky = [[26, 20, 58], [74, 40, 104], [176, 74, 128], [236, 150, 112]];
+  const hills = [ // far to near
+    { base: 0.62, height: 0.12, width: 142, rgb: [112, 58, 112], haze: 26 },
+    { base: 0.72, height: 0.13, width: 105, rgb: [66, 38, 84], haze: 26 },
+    { base: 0.86, height: 0.10, width: 75, rgb: [28, 20, 44], haze: 0 }
+  ];
+  for (let x = 0; x < w; x++) {
+    const tops = hills.map((l, k) => h * (l.base - l.height * (noise(x / l.width + k * 37, k * 8.1) - 0.5) * 2));
+    for (let y = 0; y < h; y++) {
+      let k = 2;
+      while (k >= 0 && y < tops[k]) k--; // nearest hill covering this pixel, or -1 for sky
+      let rgb;
+      if (k < 0) {
+        const cloud = noise(x / 120, y / 24 + 60) - 0.5;
+        const t = Math.max(0, Math.min(2.999, (y / h / 0.62 + cloud * 0.35) * 3)), band = Math.floor(t);
+        rgb = sky[band].map((v, i) => v + (sky[band + 1][i] - v) * (t - band) + cloud * 26);
+      } else {
+        const add = (noise(x / (k === 2 ? 3 : 10) + k * 30, y / 10 + 20) - 0.5) * 30 + hills[k].haze * Math.min(1, (y - tops[k]) / 80);
+        rgb = hills[k].rgb.map((v) => v + add);
+      }
+      // Film grain: real photos carry sensor noise, which is why their LSB plane looks like static.
+      // Clamping clear of 0 and 255 leaves every value room to move by 1 either way.
+      const i = (y * w + x) * 4;
+      for (let n = 0; n < 3; n++) px.data[i + n] = Math.max(6, Math.min(249, Math.round(rgb[n] + (Math.random() + Math.random() - 1) * 8)));
+      px.data[i + 3] = 255;
+    }
+  }
   c.putImageData(px, 0, 0);
   return cvs;
 }
@@ -415,7 +464,7 @@ function buildAscii() {
   try {
     data = wctx.getImageData(0, 0, w, h).data;
   } catch (e) {
-    toast("Cannot read pixels (browser security). Try a different image.", "error");
+    toast("Cannot read pixels (browser security). Try a different image.", "error", $("dropzone"));
     return null;
   }
 
@@ -455,11 +504,12 @@ function buildAscii() {
 function renderAscii() {
   const out = $("asciiOut");
   const empty = $("asciiEmpty");
-  if (!state.imageEl) { empty.style.display = "block"; out.textContent = ""; return; }
+  if (!state.imageEl) { empty.hidden = false; out.textContent = ""; return; }
 
   const built = buildAscii();
   if (!built) return;
-  empty.style.display = "none";
+  empty.hidden = true;
+  ["copyAscii", "downloadAscii", "exportAsciiPng"].forEach((id) => { $(id).disabled = false; });
 
   state.asciiText = built.lines.join("\n");
   state.asciiRows = built;
@@ -491,7 +541,7 @@ function renderAscii() {
     for (let y = 0; y < built.lines.length; y++) {
       const line = Array.from(built.lines[y]);
       for (let x = 0; x < line.length; x++) {
-        const color = x < line.length / 2 ? "var(--magenta)" : "var(--cyan)";
+        const color = x < line.length / 2 ? "var(--data)" : "var(--accent)";
         html += `<span style="color:${color};text-shadow:0 0 6px ${color}">${escapeHtml(line[x])}</span>`;
       }
       html += "\n";
@@ -508,7 +558,6 @@ const renderAsciiDebounced = debounce(renderAscii, 120);
 
 // Export ASCII <pre> as a PNG raster
 function exportAsciiPng() {
-  if (!state.asciiRows) { toast("No ASCII yet. Upload an image first.", "error"); return; }
   const s = state.settings;
   const built = state.asciiRows;
   const fs = Math.max(6, s.fontSize + 3); // a touch larger for crisp raster
@@ -520,15 +569,12 @@ function exportAsciiPng() {
   cvs.width = Math.ceil(cols * cw) + 20;
   cvs.height = Math.ceil(rows * ch) + 20;
   const c = cvs.getContext("2d");
-  c.fillStyle = "#05000f";
+  c.fillStyle = cssVar("--bg");
   c.fillRect(0, 0, cvs.width, cvs.height);
   c.font = `${fs}px ${getComputedStyle(document.body).fontFamily}`;
   c.textBaseline = "top";
   const useColor = s.theme === "color";
-  const root = getComputedStyle(document.documentElement);
-  const monoColor = s.theme === "amber" ? root.getPropertyValue("--amber").trim()
-    : s.theme === "green" ? root.getPropertyValue("--green").trim()
-    : root.getPropertyValue("--cyan").trim();
+  const monoColor = cssVar(s.theme === "amber" ? "--warn" : s.theme === "green" ? "--ok" : "--accent");
   for (let y = 0; y < rows; y++) {
     const line = built.lines[y];
     if (useColor && built.colorLines) {
@@ -543,69 +589,140 @@ function exportAsciiPng() {
       c.fillText(line, 10, 10 + y * ch);
     }
   }
-  canvasToPng(cvs).then((blob) => downloadBlob(blob, `stegatrix-ascii-${timestamp()}.png`)).catch((e) => toast(e.message, "error"));
+  canvasToPng(cvs).then((blob) => downloadBlob(blob, `stegatrix-ascii-${timestamp()}.png`)).catch((e) => toast(e.message, "error", $("exportAsciiPng")));
 }
 
 /* --- Home demo: hide a real message in the demo image, then show where it went --- */
 const DEMO_PASSWORD = "neon-lantern-42";
 const DEMO_MESSAGE = "You found it. This sentence was encrypted with AES-256-GCM and scattered across the picture's lowest bits, in an order only the password reproduces.";
-const demo = { cover: null, stego: null, frame: null, changedPixels: [], changedValues: 0, view: "image" };
+const demo = { stego: null, frame: null, changedPixels: [], changedValues: 0, view: "image" };
 
 const DEMO_CAPTIONS = {
   image: () => "The picture as anyone sees it. The message is already inside.",
   lsb: () => "Only the lowest bit of every color value. It looks like static, as it does in any real photo, so there's nothing to spot.",
-  changes: () => `<b>${demo.changedValues.toLocaleString()}</b> of ${(demo.cover.data.length / 4 * 3).toLocaleString()} color values changed, each by ±1. The labelled run at the top left is the random salt, stored in order; the rest follow a password-keyed order. Without the password or the original image, there's no telling which ones.`
+  changes: () => `<b>${demo.changedValues.toLocaleString()}</b> of ${(demo.stego.data.length / 4 * 3).toLocaleString()} color values changed, each by ±1. ${SALT_NOTE} Without the password or the original image, there's no telling which ones.`
+};
+const SALT_NOTE = "The labelled run at the top left is the random salt, stored in order; the rest follow a password-keyed order.";
+
+/* --- Viewer: the demo, the image picked in step 1 and the PNG made in step 3 --- */
+const lsb3 = (d, i) => (d[i] & 1) | (d[i + 1] & 1) << 1 | (d[i + 2] & 1) << 2;
+
+// Low bits of every pixel, 1 byte each: a quarter of the RGBA copy a before/after diff would otherwise need.
+function lsbSnapshot(px) {
+  const d = px.data, out = new Uint8Array(d.length / 4);
+  for (let p = 0; p < out.length; p++) out[p] = lsb3(d, p * 4);
+  return out;
+}
+function lsbChanges(before, px) {
+  const d = px.data, changed = [];
+  let values = 0;
+  for (let p = 0; p < before.length; p++) {
+    const x = before[p] ^ lsb3(d, p * 4);
+    if (x) { changed.push(p); values += (x & 1) + (x >> 1 & 1) + (x >> 2); }
+  }
+  return { changed, values };
+}
+
+// Draws one view of `px` (any size) onto `cvs`, sampling whole pixels (nearest-neighbour, never blended), so the
+// LSB plane shows real low bits. `changed` holds pixel indices into `px`; `saltK` > 0 labels the salt run and is the
+// canvas px per CSS px the label is sized for.
+function renderView(cvs, px, changed, view, saltK) {
+  const { width: W, height: H, data: src } = px;
+  const cw = cvs.width, ch = cvs.height;
+  const c = cvs.getContext("2d");
+  const frame = c.createImageData(cw, ch), dst = frame.data;
+  for (let y = 0, o = 0; y < ch; y++) {
+    const row = Math.floor((y + 0.5) * H / ch) * W;
+    for (let x = 0; x < cw; x++, o += 4) {
+      const i = (row + Math.floor((x + 0.5) * W / cw)) * 4;
+      const lum = 0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2];
+      for (let k = 0; k < 3; k++) dst[o + k] = view === "lsb" ? (src[i + k] & 1) * 255 : view === "changes" ? lum * 0.25 : src[i + k];
+      dst[o + 3] = 255;
+    }
+  }
+  c.putImageData(frame, 0, 0);
+  if (view !== "changes") return;
+  // Bright dots on a grey field: the contrast reads without relying on hue.
+  const sx = cw / W, sy = ch / H, mx = Math.max(3, 3 * sx), my = Math.max(3, 3 * sy);
+  c.fillStyle = cssVar("--data");
+  for (const p of changed) c.fillRect(((p % W) + 0.5) * sx - mx / 2, (((p / W) | 0) + 0.5) * sy - my / 2, mx, my);
+  if (!saltK) return;
+  // The salt sits in the first 43 pixels, in order; label it so it reads as part of the format, not a glitch.
+  const k = saltK;
+  c.font = `600 ${Math.round(14 * k)}px ui-monospace, Menlo, Consolas, monospace`;
+  const label = "salt, stored in order";
+  c.globalAlpha = 0.85;
+  c.fillStyle = cssVar("--bg");
+  c.fillRect(10, 16, c.measureText(label).width + 12 * k, 24 * k);
+  c.globalAlpha = 1;
+  c.fillStyle = cssVar("--text");
+  c.fillText(label, 10 + 6 * k, 16 + 17 * k);
+}
+
+// Renders each view once, at most 960×720, while the full-size pixels exist, so the caller can drop them right after.
+function renderViews(px, changed, views, saltK) {
+  const k = Math.min(1, 960 / px.width, 720 / px.height);
+  const frames = { native: k === 1 };
+  for (const v of views) {
+    const cvs = document.createElement("canvas");
+    cvs.width = Math.max(1, Math.round(px.width * k));
+    cvs.height = Math.max(1, Math.round(px.height * k));
+    renderView(cvs, px, changed, v, saltK);
+    frames[v] = cvs;
+  }
+  return frames;
+}
+
+const SAMPLING = (frames) => frames.native ? " Shown at native size."
+  : " Shrunk to fit by picking whole pixels, never blending them, so each dot is a real low bit.";
+const OWN_VIEWS = {
+  image: { label: "Your image", caption: () => "Your image as anyone sees it." },
+  lsb: {
+    label: "Lowest bit of every color value in your image",
+    caption: (f) => "Only the lowest bit of every color value. A photo looks like static here. Flat patches or bands mean smooth areas, where hidden bits would stand out." + SAMPLING(f)
+  }
+};
+const STEGO_VIEWS = {
+  image: { label: "The PNG you downloaded", caption: () => "The PNG you just downloaded. It looks like your image." },
+  lsb: { label: "Lowest bit of every color value in the downloaded PNG", caption: (f) => "Only the lowest bit of every color value, now carrying your message." + SAMPLING(f) },
+  changes: {
+    label: "The downloaded PNG in grey with its changed pixels marked",
+    caption: (f) => `<b>${f.values.toLocaleString()}</b> of ${f.total.toLocaleString()} color values changed, each by ±1. `
+      + (f.keyed ? SALT_NOTE : "They run in order from the top left, starting with a public marker that anyone can find.") + SAMPLING(f)
+  }
 };
 
-// Renders the current view at display resolution: the image, its LSB plane, or the changes over a grey-dimmed copy.
-function renderDemoFrame() {
-  const { width: w, height: h } = demo.stego;
-  const src = demo.stego.data;
-  const frame = new ImageData(w, h);
-  const dst = frame.data;
-  for (let i = 0; i < src.length; i += 4) {
-    const lum = 0.299 * src[i] + 0.587 * src[i + 1] + 0.114 * src[i + 2];
-    for (let ch = 0; ch < 3; ch++) {
-      const v = src[i + ch];
-      dst[i + ch] = demo.view === "lsb" ? (v & 1) * 255 : demo.view === "changes" ? lum * 0.25 : v;
-    }
-    dst[i + 3] = 255;
-  }
-  const small = document.createElement("canvas");
-  small.width = w; small.height = h;
-  small.getContext("2d").putImageData(frame, 0, 0);
-  const out = document.createElement("canvas");
-  out.width = $("demoCanvas").width; out.height = $("demoCanvas").height;
-  const c = out.getContext("2d");
-  c.imageSmoothingEnabled = false;
-  c.drawImage(small, 0, 0, out.width, out.height);
-  if (demo.view === "changes") {
-    // Bright dots on a grey field: the contrast reads without relying on hue.
-    const sx = out.width / w, sy = out.height / h;
-    c.fillStyle = "#ff2bd6";
-    for (const p of demo.changedPixels) c.fillRect((p % w) * sx - sx, ((p / w) | 0) * sy - sy, sx * 3, sy * 3);
-    // The salt sits in the first 43 pixels, in order; label it so it reads as part of the format, not a glitch.
-    const k = out.width / ($("demoCanvas").clientWidth || out.width); // canvas px per CSS px
-    c.font = `600 ${Math.round(14 * k)}px ui-monospace, Menlo, Consolas, monospace`;
-    const label = "salt, stored in order";
-    c.fillStyle = "rgba(7,3,15,0.85)";
-    c.fillRect(10, 16, c.measureText(label).width + 12 * k, 24 * k);
-    c.fillStyle = "#e9f8ff";
-    c.fillText(label, 10 + 6 * k, 16 + 17 * k);
-  }
-  return out;
+const viewers = {}; // name -> { frames, views }; ownCanvas, ownCaption and the ownView radios belong to "own"
+function setViewer(name, frames, views) {
+  viewers[name] = frames && { frames, views };
+  $(name + "Viewer").hidden = !frames;
+  if (!frames) return;
+  document.querySelector(`input[name=${name}View][value=image]`).checked = true;
+  drawViewer(name);
+}
+function drawViewer(name) {
+  const v = viewers[name];
+  if (!v) return;
+  const view = document.querySelector(`input[name=${name}View]:checked`).value;
+  const f = v.frames[view], cvs = $(name + "Canvas");
+  cvs.width = f.width; cvs.height = f.height;
+  cvs.getContext("2d").drawImage(f, 0, 0);
+  cvs.setAttribute("aria-label", v.views[view].label);
+  $(name + "Caption").innerHTML = v.views[view].caption(v.frames);
 }
 
 let demoWipe = 0;
 function drawDemoView() {
   const cvs = $("demoCanvas");
   const c = cvs.getContext("2d");
-  const next = renderDemoFrame();
+  const next = document.createElement("canvas");
+  next.width = cvs.width; next.height = cvs.height;
+  renderView(next, demo.stego, demo.changedPixels, demo.view, cvs.width / (cvs.clientWidth || cvs.width));
   const prev = demo.frame;
   demo.frame = next;
   $("demoCaption").innerHTML = DEMO_CAPTIONS[demo.view]();
   cvs.setAttribute("aria-label", { image: "Demo image with a hidden message", lsb: "Least significant bit plane of the demo image: random static", changes: `Demo image in grey with ${demo.changedPixels.length} changed pixels marked` }[demo.view]);
-  if (!prev || matchMedia("(prefers-reduced-motion: reduce)").matches) { c.drawImage(next, 0, 0); return; }
+  if (!prev || motion() === "auto") { c.drawImage(next, 0, 0); return; }
   // Signature move: a scan line sweeps across and swaps one plane for the next.
   const id = ++demoWipe, start = performance.now(), W = cvs.width, H = cvs.height;
   const step = (t) => {
@@ -615,7 +732,7 @@ function drawDemoView() {
     c.drawImage(prev, 0, 0);
     if (x > 0) c.drawImage(next, 0, 0, x, H, 0, 0, x, H);
     if (k < 1) {
-      c.fillStyle = "#00f5ff";
+      c.fillStyle = cssVar("--accent");
       c.fillRect(x - 2, 0, 3, H);
       requestAnimationFrame(step);
     }
@@ -628,16 +745,11 @@ async function initDemo() {
   if (!hasWebCrypto()) { status.textContent = "This browser has no Web Crypto API, so the live demo can't run here."; return; }
   try {
     const cvs = drawDemoCanvas();
-    demo.cover = cvs.getContext("2d").getImageData(0, 0, cvs.width, cvs.height);
-    demo.stego = new ImageData(new Uint8ClampedArray(demo.cover.data), cvs.width, cvs.height);
+    demo.stego = cvs.getContext("2d").getImageData(0, 0, cvs.width, cvs.height);
+    const before = lsbSnapshot(demo.stego);
     const payload = await applyCipher("aes", DEMO_MESSAGE, { aesPassword: DEMO_PASSWORD }, true);
     await embedPayloadKeyed(demo.stego, payload, DEMO_PASSWORD);
-    const a = demo.cover.data, b = demo.stego.data;
-    for (let i = 0; i < a.length; i += 4) {
-      let hit = false;
-      for (let ch = 0; ch < 3; ch++) if (a[i + ch] !== b[i + ch]) { demo.changedValues++; hit = true; }
-      if (hit) demo.changedPixels.push(i / 4);
-    }
+    ({ changed: demo.changedPixels, values: demo.changedValues } = lsbChanges(before, demo.stego));
     status.hidden = true;
     $("demoReveal").disabled = false;
     drawDemoView();
@@ -659,7 +771,6 @@ function bindDemo() {
       out.textContent = "Deriving the key and reading the hidden bits…";
       try {
         const msg = await openPayloadKeyed(demo.stego, $("demoPassword").value);
-        void out.offsetWidth; // restart the reveal animation on repeat reveals
         out.textContent = msg;
         out.classList.add("revealed");
       } catch (err) {
@@ -667,7 +778,7 @@ function bindDemo() {
         out.classList.add("failed");
       }
     });
-    out.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    out.scrollIntoView({ block: "nearest", behavior: motion() });
   });
 }
 
@@ -699,7 +810,7 @@ function updatePayloadMeta() {
 
 async function runEncrypt() {
   const text = $("secret").value;
-  if (!text) { toast("Empty secret message.", "error"); return; }
+  if (!text) { toast("Type a message first.", "error", $("encryptBtn")); return; }
   const mode = state.settings.cipherMode;
   const fields = cipherFields("encrypt");
   dropPayload();
@@ -716,20 +827,6 @@ async function runEncrypt() {
   });
 }
 
-async function runDecrypt() {
-  const payload = state.encryptedPayload;
-  if (!payload) { toast("No payload to decrypt.", "error"); return; }
-  const at = rev;
-  try {
-    const text = await applyCipher(null, payload, cipherFields("encrypt"), false);
-    if (at !== rev) return;
-    $("plainOut").textContent = text;
-    toast("Decrypted.", "success");
-  } catch (e) {
-    toast(e.message || "Decryption failed.", "error");
-  }
-}
-
 // toBlob hands back null when the canvas is past the browser's size limit.
 function canvasToPng(cvs) {
   return new Promise((resolve, reject) => cvs.toBlob(
@@ -744,27 +841,37 @@ function coverPngName() {
   return (base || "image") + ".png";
 }
 
-// PNG blob of the source image (natural resolution) with the payload embedded.
+// PNG blob of the source image (natural resolution) with the payload embedded, plus viewer frames of the result.
 // AES payloads use the keyed, marker-free layout; everything else uses the public marker layout.
-async function makeStegoPngBlob(payload) {
+async function makeStegoPng(payload) {
   const img = state.imageEl;
   const cvs = flattenCrop(img, 0, 0, img.naturalWidth, img.naturalHeight);
   const c = cvs.getContext("2d");
   let imageData;
   try { imageData = c.getImageData(0, 0, cvs.width, cvs.height); }
   catch (e) { throw new Error("Cannot read image pixels for embedding."); }
-  if (payloadMode(payload) === "aes") await embedPayloadKeyed(imageData, payload, $("aesPassword").value);
+  const keyed = payloadMode(payload) === "aes";
+  const before = lsbSnapshot(imageData);
+  if (keyed) await embedPayloadKeyed(imageData, payload, $("aesPassword").value);
   else embedPayloadInImageData(imageData, payload);
   c.putImageData(imageData, 0, 0);
-  return canvasToPng(cvs);
+  const { changed, values } = lsbChanges(before, imageData);
+  const saltK = keyed ? Math.max(1, Math.min(960, cvs.width) / ($("capacityBox").clientWidth || 960)) : 0;
+  const frames = Object.assign(renderViews(imageData, changed, ["image", "lsb", "changes"], saltK), { values, keyed, total: cvs.width * cvs.height * 3 });
+  return { blob: await canvasToPng(cvs), frames };
 }
 
 // Capacity estimator for PNG mode
 function updateCapacity() {
   const box = $("capacityBox");
   const warn = $("stegoWarn");
-  if (state.settings.stegoMode !== "png") { box.style.display = "none"; return; }
-  box.style.display = "block";
+  const mode = state.settings.stegoMode;
+  box.hidden = mode !== "png";
+  if (mode !== "png") {
+    warn.textContent = "Experimental. Many websites, editors and messengers strip these characters.";
+    warn.hidden = mode !== "zw";
+    return;
+  }
   if (!state.imageEl) { box.innerHTML = "<span class='bad'>Load an image to estimate capacity.</span>"; return; }
   const w = state.imageEl.naturalWidth, h = state.imageEl.naturalHeight;
   const payload = state.encryptedPayload;
@@ -774,7 +881,7 @@ function updateCapacity() {
   let html = `Capacity: <b>${capBytes.toLocaleString()}</b> bytes (${w}×${h} image).`;
   if (payload) {
     const needBytes = pngBytesNeeded(payload) - (keyed ? 32 : 0); // 32 = salt, length and IV, which the keyed limit already allows for
-    html += ` ${keyed ? "Encrypted message" : "Payload"} needs <b>${needBytes.toLocaleString()}</b> bytes — `
+    html += ` ${keyed ? "Encrypted message" : "Payload"} needs <b>${needBytes.toLocaleString()}</b> bytes: `
       + (needBytes <= capBytes ? `<span class="ok">fits</span>` : `<span class="bad">too large</span>`);
   } else {
     html += " <span class='bad'>No payload yet.</span>";
@@ -782,15 +889,15 @@ function updateCapacity() {
   box.innerHTML = html;
 
   const notes = [payload && !keyed
-    ? "Without AES-GCM the PNG carries a public marker, so anyone with Stegatrix can read it. JPEG/WebP compression will also destroy the hidden bits."
-    : "PNG only — JPEG/WebP compression will destroy hidden bits."];
+    ? "Without AES-GCM the PNG carries a public marker, so anyone with Stegatrix can read it. Send the PNG as a file: JPEG or WebP compression destroys the message."
+    : "Send the PNG as a file. JPEG or WebP compression, which most chat apps apply, destroys the message."];
   if (keyed) {
     if (state.coverAgreement > 0.6) notes.push("This image is very smooth, so the changed bits will show up in its LSB plane. A noisy photo hides a message better.");
     if (state.cornerAgreement >= 0.75) notes.push("The top-left corner of this image is too flat, and part of the hidden data always goes there. A different photo would hide it better.");
-    if (state.coverFile && /^image\/(jpeg|webp)$/.test(state.coverFile.type)) notes.push("Good to know: this image was a JPEG or WebP. Compression leaves patterns, so specialised analysis can detect the changes. An image that was never compressed, or one you scaled down first, is safer.");
+    if (state.coverFile && /^image\/(jpeg|webp)$/.test(state.coverFile.type)) notes.push("This image was a JPEG or WebP. Compression leaves patterns, so specialised analysis can detect the changes. An image that was never compressed, or one you scaled down first, is safer.");
   }
   warn.innerHTML = notes.map((n) => `<p>${n}</p>`).join("");
-  warn.className = "warn show";
+  warn.hidden = false;
 }
 
 function extractHtmlPayload(htmlText) {
@@ -808,40 +915,43 @@ function downloadHtmlArtifact(payload, okMsg) {
   toast(okMsg, "success");
 }
 
+const HIDE_LABELS = { png: "Download PNG", html: "Download HTML page", ascii: "Make text", zw: "Make text" };
+
 async function runHide(e) {
   if (e.detail > 1) return; // second half of a double click: fast modes are already done by then
+  const btn = $("hideBtn");
   const payload = state.encryptedPayload;
-  if (!payload) { toast("Encrypt a message first — no payload to hide.", "error"); return; }
+  if (!payload) { toast("Encrypt a message first.", "error", btn); return; }
   const mode = state.settings.stegoMode;
   const out = $("stegoOut");
-  if (mode === "png" && !state.imageEl) { toast("No image selected for PNG stego.", "error"); return; }
+  if (mode === "png" && !state.imageEl) { toast("Pick an image in step 1 first.", "error", btn); return; }
 
   dropStego();
   const at = rev;
   const keyed = mode === "png" && payloadMode(payload) === "aes";
-  await withBusy($("hideBtn"), keyed ? "Deriving key…" : "Hiding…", async () => {
-    const blob = mode === "png" ? await makeStegoPngBlob(payload) : null;
+  await withBusy(btn, keyed ? "Deriving key…" : "Hiding…", async () => {
+    const png = mode === "png" ? await makeStegoPng(payload) : null;
     if (at !== rev) return;
     if (mode === "ascii") {
       out.textContent = buildAsciiBlock(state.asciiText, payload);
-      toast("Payload appended to ASCII block. Copy or export the TXT.", "success");
+      toast("Text ready. Copy or save it.", "success");
     } else if (mode === "png") {
-      downloadBlob(blob, coverPngName());
-      out.textContent = "PNG exported with hidden payload (LSB). Re-import to extract.";
-      toast("Stego PNG exported.", "success");
+      downloadBlob(png.blob, coverPngName());
+      setViewer("stego", png.frames, STEGO_VIEWS);
+      toast("PNG downloaded.", "success");
     } else if (mode === "html") {
-      downloadHtmlArtifact(payload, "HTML artifact downloaded.");
-      out.textContent = "Self-contained HTML artifact downloaded (stegatrix-artifact-*.html). It contains the ASCII art plus the embedded payload. Re-import it to recover.";
+      downloadHtmlArtifact(payload, "HTML page downloaded.");
     } else if (mode === "zw") {
       const zw = encodeZeroWidth(payload);
       const cover = ($("zwCover").value || "").trim() || "hello there";
       const parts = cover.split(" ");
       parts[0] = parts[0] + zw;
       out.textContent = parts.join(" ");
-      toast("Zero-width text ready — use Copy (invisible chars are included).", "warn");
+      toast("Text ready. Use Copy, so the invisible characters come along.", "warn");
     }
     markStegoReady();
   });
+  btn.textContent = HIDE_LABELS[state.settings.stegoMode]; // the carrier may have changed while withBusy held the old label
 }
 /* --- Import / Decode --- */
 // The envelope decides the mode; a PNG without a marker can only be a keyed AES one.
@@ -854,7 +964,7 @@ function setCarrier(payload, keyedPng, shown) {
   state.keyedPng = keyedPng;
   $("extractOut").textContent = shown;
   $("recoverOut").textContent = "";
-  $("recoverWarn").className = "warn";
+  $("recoverWarn").hidden = true;
   $("allowUnverified").checked = false;
   syncRecoverUi();
   refreshWizard();
@@ -867,7 +977,7 @@ function showExtracted(payload, okMsg) {
 }
 
 function showKeyedPng(imageData) {
-  setCarrier("", imageData, "No visible payload. If this PNG was hidden with an AES password, continue and enter it.");
+  setCarrier("", imageData, "Nothing visible. If this PNG holds an encrypted message, the password on the next step will open it.");
   toast("PNG loaded. Enter the password on the next step.", "success");
 }
 
@@ -889,21 +999,21 @@ function handleImportFile(file) {
     const img = new Image();
     img.onload = () => {
       URL.revokeObjectURL(url);
-      if (tooBig(img)) return;
+      if (tooBig(img, $("importDrop"))) return;
       const cvs = document.createElement("canvas");
       cvs.width = img.naturalWidth; cvs.height = img.naturalHeight;
       const c = cvs.getContext("2d");
       c.drawImage(img, 0, 0);
       let imageData;
       try { imageData = c.getImageData(0, 0, cvs.width, cvs.height); }
-      catch (e) { toast("Cannot read PNG pixels.", "error"); return; }
+      catch (e) { toast("Cannot read PNG pixels.", "error", $("importDrop")); return; }
       let payload = "";
       try { payload = extractPayloadFromImageData(imageData); } catch (e) { /* no public marker */ }
-      if (payloadMode(payload)) showExtracted(payload, "Payload extracted from PNG.");
+      if (payloadMode(payload)) showExtracted(payload, "Payload found in the PNG.");
       // It may be a keyed PNG, which can't be told apart from a plain image without the password.
       else showKeyedPng(imageData);
     };
-    img.onerror = () => { URL.revokeObjectURL(url); toast("Could not load PNG.", "error"); };
+    img.onerror = () => { URL.revokeObjectURL(url); toast("Could not load PNG.", "error", $("importDrop")); };
     img.src = url;
     return;
   }
@@ -912,25 +1022,26 @@ function handleImportFile(file) {
     const reader = new FileReader();
     reader.onload = () => {
       const payload = extractFromText(String(reader.result || ""));
-      if (!payload) { toast("No STEGATRIX payload found in file.", "error"); return; }
-      showExtracted(payload, "Payload extracted.");
+      if (!payload) { toast("No Stegatrix payload found in that file.", "error", $("importDrop")); return; }
+      showExtracted(payload, "Payload found.");
     };
-    reader.onerror = () => toast("Could not read file.", "error");
+    reader.onerror = () => toast("Could not read file.", "error", $("importDrop"));
     reader.readAsText(file);
     return;
   }
 
-  toast("Unsupported file type. Use PNG, TXT, or HTML.", "error");
+  toast("Unsupported file type. Use PNG, TXT, or HTML.", "error", $("importDrop"));
 }
 
 async function runRecover() {
   const mode = carrierMode();
   const fields = cipherFields("recover");
-  if (!mode) { toast("Nothing extracted yet — import an artifact first.", "error"); return; }
-  if (mode !== "aes" && !$("allowUnverified").checked) { toast("This message is not encrypted. Tick the box to show it anyway.", "error"); return; }
-  if (state.keyedPng && !fields.aesPassword) { toast("Enter the password the PNG was hidden with.", "error"); return; }
+  const btn = $("recoverBtn");
+  if (!mode) { toast("Open a carrier first.", "error", btn); return; }
+  if (mode !== "aes" && !$("allowUnverified").checked) { toast("This message is not encrypted. Tick the box to show it anyway.", "error", btn); return; }
+  if (state.keyedPng && !fields.aesPassword) { toast("Enter the password the PNG was hidden with.", "error", btn); return; }
   const at = rev;
-  await withBusy($("recoverBtn"), mode === "aes" ? "Deriving key…" : "Decoding…", async () => {
+  await withBusy(btn, mode === "aes" ? "Deriving key…" : "Decoding…", async () => {
     const text = state.keyedPng
       ? await openPayloadKeyed(state.keyedPng, fields.aesPassword)
       : await applyCipher(null, state.extractedPayload, fields, false);
@@ -938,7 +1049,7 @@ async function runRecover() {
     $("recoverOut").textContent = text;
     if (mode === "aes") toast("Message recovered.", "success");
     else {
-      $("recoverWarn").className = "warn show";
+      $("recoverWarn").hidden = false;
       toast("Message decoded. It was not encrypted, so anyone could have written it.", "warn");
     }
   });
@@ -958,7 +1069,7 @@ function downloadText(text, filename, mime) {
 
 function exportPayloadJson() {
   const payload = state.encryptedPayload;
-  if (!payload) { toast("No payload — encrypt a message first.", "error"); return; }
+  if (!payload) { toast("Encrypt a message first.", "error", $("expPayloadJson")); return; }
   downloadText(payload, `stegatrix-payload-${timestamp()}.json`, "application/json");
   toast("Payload JSON exported.", "success");
 }
@@ -968,7 +1079,7 @@ function exportReadme() {
 }
 
 const README_TEXT = [
-  "STEGATRIX: hide an encrypted message in an image, text or web page",
+  "Stegatrix: hide an encrypted message in an image, text or web page",
   "===================================================================",
   "",
   "Runs entirely in the browser. Nothing is uploaded.",
@@ -980,7 +1091,7 @@ const README_TEXT = [
   " 3. Hide: choose PNG, ASCII text, HTML page or zero-width text.",
   "",
   "RECOVER A MESSAGE",
-  " 1. Import: load the PNG, TXT or HTML file, or paste the text.",
+  " 1. Open: load the PNG, TXT or HTML file, or paste the text.",
   " 2. Recover: enter the password or key. The payload names its own mode.",
   "",
   "LIMITS",
@@ -998,18 +1109,17 @@ function syncCipherUi() {
   syncPanelOpts(".cipher-opt", "data-for", mode, true);
   const warn = $("cipherWarn");
   if (mode === "caesar" || mode === "atbash" || mode === "vigenere" || mode === "xor") {
-    warn.textContent = "Puzzle cipher only; not secure.";
-    warn.className = "warn show";
+    warn.textContent = "This is a puzzle cipher. Anyone can break it.";
   } else if (mode === "base64") {
-    warn.textContent = "Base64 is an encoding, not encryption — not secure.";
-    warn.className = "warn show";
-  } else { warn.className = "warn"; }
+    warn.textContent = "Base64 is an encoding. Anyone can read it.";
+  }
+  warn.hidden = mode === "aes";
 }
 
 function syncRecoverUi() {
   const mode = carrierMode();
   const unverified = !!mode && mode !== "aes";
-  $("importWarn").className = "warn" + (unverified ? " show" : "");
+  $("importWarn").hidden = !unverified;
   $("unverifiedField").hidden = !unverified;
   syncPanelOpts(".dec-opt", "data-decfor", unverified && !$("allowUnverified").checked ? null : mode, false);
 }
@@ -1025,7 +1135,7 @@ function bindRange(id, key, labelId, fmt) {
 }
 
 function init() {
-  if (!hasWebCrypto()) toast("Web Crypto API unavailable — AES-GCM disabled.", "warn");
+  if (!hasWebCrypto()) toast("This browser has no Web Crypto API, so AES-GCM is unavailable.", "warn");
 
   wireDropzone($("dropzone"), $("fileInput"), loadImageFile);
   wireDropzone($("importDrop"), $("importInput"), handleImportFile);
@@ -1040,7 +1150,7 @@ function init() {
   // --- Charset + toggles + theme ---
   $("charset").addEventListener("change", (e) => {
     state.settings.charset = e.target.value;
-    $("customCharsetField").style.display = e.target.value === "custom" ? "" : "none";
+    $("customCharsetField").hidden = e.target.value !== "custom";
     renderAscii();
   });
   $("customCharset").addEventListener("input", (e) => { state.settings.customCharset = e.target.value; renderAsciiDebounced(); });
@@ -1051,18 +1161,14 @@ function init() {
   });
 
   // --- ASCII actions ---
-  $("copyAscii").addEventListener("click", () => {
-    if (!state.asciiText) { toast("No ASCII to copy.", "error"); return; }
-    copyText(state.asciiText, { ok: "ASCII copied." });
-  });
-  $("downloadAscii").addEventListener("click", () => { if (!state.asciiText) { toast("No ASCII yet.", "error"); return; } downloadText(state.asciiText, `stegatrix-ascii-${timestamp()}.txt`); toast("ASCII downloaded.", "success"); });
+  $("copyAscii").addEventListener("click", (e) => copyText(state.asciiText, e.currentTarget));
+  $("downloadAscii").addEventListener("click", () => { downloadText(state.asciiText, `stegatrix-ascii-${timestamp()}.txt`); toast("ASCII downloaded.", "success"); });
   $("exportAsciiPng").addEventListener("click", exportAsciiPng);
 
   // --- Cipher ---
   $("cipherMode").addEventListener("change", (e) => { state.settings.cipherMode = e.target.value; syncCipherUi(); dropPayload(); });
   ["secret", "caesarShift", "vigenereKey", "xorKey", "aesPassword"].forEach((id) => $(id).addEventListener("input", dropPayload));
   $("encryptBtn").addEventListener("click", runEncrypt);
-  $("decryptBtn").addEventListener("click", runDecrypt);
   $("clearCipher").addEventListener("click", () => {
     $("secret").value = "";
     dropPayload();
@@ -1070,13 +1176,10 @@ function init() {
 
   // --- Stego ---
   $("stegoMode").addEventListener("change", (e) => {
-    state.settings.stegoMode = e.target.value;
-    const warn = $("stegoWarn");
-    $("zwCoverField").style.display = e.target.value === "zw" ? "" : "none";
-    if (e.target.value === "zw") { warn.textContent = "Experimental: may be stripped by websites, editors, or messengers."; warn.className = "warn show"; }
-    else warn.className = "warn";
-    // PNG and HTML are downloaded, so the output box only holds a status line: nothing to copy or save.
-    $("copyStego").hidden = $("saveStegoTxt").hidden = e.target.value === "png" || e.target.value === "html";
+    const mode = state.settings.stegoMode = e.target.value;
+    $("zwCoverField").hidden = mode !== "zw";
+    $("stegoOutHead").hidden = $("stegoOut").hidden = mode === "png" || mode === "html"; // those are downloaded
+    if (!$("hideBtn").disabled) $("hideBtn").textContent = HIDE_LABELS[mode]; // runHide resyncs once it is done
     updateCapacity();
     dropStego();
   });
@@ -1084,9 +1187,9 @@ function init() {
   $("hideBtn").addEventListener("click", runHide);
   $("saveStegoTxt").addEventListener("click", () => {
     const text = $("stegoOut").textContent;
-    if (!text) { toast("Nothing to save yet — hide a payload first.", "error"); return; }
+    if (!text) { toast("Nothing to save yet. Hide the message first.", "error", $("saveStegoTxt")); return; }
     downloadText(text, `stegatrix-stego-${timestamp()}.txt`);
-    toast("Stego output saved as .txt", "success");
+    toast("Text saved.", "success");
   });
 
   // --- Import / decode ---
@@ -1094,10 +1197,10 @@ function init() {
   $("allowUnverified").addEventListener("change", syncRecoverUi);
   $("decodePaste").addEventListener("click", () => {
     const text = $("importText").value;
-    if (!text) { toast("Paste some artifact text first.", "error"); return; }
+    if (!text) { toast("Paste some carrier text first.", "error", $("decodePaste")); return; }
     const payload = extractFromText(text);
-    if (!payload) { toast("No STEGATRIX payload found in pasted text.", "error"); return; }
-    showExtracted(payload, "Payload extracted from pasted text.");
+    if (!payload) { toast("No Stegatrix payload found in that text.", "error", $("decodePaste")); return; }
+    showExtracted(payload, "Payload found in the text.");
   });
 
   // --- Demo image ---
@@ -1105,16 +1208,15 @@ function init() {
 
   // --- Copy buttons (copy the textContent of a target output box) ---
   document.querySelectorAll("[data-copy]").forEach((btn) => {
-    btn.addEventListener("click", () => copyText($(btn.getAttribute("data-copy")).textContent, { btn }));
+    btn.addEventListener("click", () => copyText($(btn.getAttribute("data-copy")).textContent, btn));
   });
 
   // --- Password show/hide toggles ---
   document.querySelectorAll(".pw-toggle").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const input = $(btn.getAttribute("data-target"));
-      const show = input.type === "password";
-      input.type = show ? "text" : "password";
-      btn.textContent = show ? "hide" : "show";
+      const show = btn.getAttribute("aria-pressed") !== "true";
+      $(btn.dataset.target).type = show ? "text" : "password";
+      btn.setAttribute("aria-pressed", show);
     });
   });
 
@@ -1127,11 +1229,18 @@ function init() {
     if (!e.target.checked && state.settings.cipherMode !== "aes") { $("cipherMode").value = state.settings.cipherMode = "aes"; syncCipherUi(); dropPayload(); }
   });
 
+  // --- Viewers on your own image ---
+  document.querySelectorAll("input[name=ownView], input[name=stegoView]").forEach((r) => r.addEventListener("change", () => drawViewer(r.name.slice(0, -4))));
+
+  // --- Inline errors: retrying a control or editing its screen clears them ---
+  document.addEventListener("click", (e) => { const c = e.target.closest("button[id], .dropzone"); if (c) clearError(c); }, true);
+  document.addEventListener("input", (e) => clearErrors(e.target.closest(".screen") || document), true);
+
   syncCipherUi();
   syncRecoverUi();
+  updateCapacity();
   bindWizard();
   bindDemo();
-  goTo("home");
   initDemo();
 }
 
