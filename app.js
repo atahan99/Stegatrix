@@ -5,7 +5,7 @@
 /* --- Utilities --- */
 const $ = (id) => document.getElementById(id);
 const {
-  HTML_PAYLOAD_ID, stringToUtf8Bytes, escapeHtml, hasWebCrypto, applyCipher, payloadMode, embedPayloadKeyed, openPayloadKeyed, pngBytesNeeded, lsbAgreement, buildAsciiBlock, extractAsciiBlock, embedPayloadInImageData, extractPayloadFromImageData, buildHtmlArtifact, decodeHtmlPayloadText, encodeZeroWidth, decodeZeroWidth
+  HTML_PAYLOAD_ID, stringToUtf8Bytes, escapeHtml, hasWebCrypto, applyCipher, payloadMode, embedPayloadKeyed, openPayloadKeyed, keyedMaxBytes, pngBytesNeeded, lsbAgreement, saltRunAgreement, buildAsciiBlock, extractAsciiBlock, embedPayloadInImageData, extractPayloadFromImageData, buildHtmlArtifact, decodeHtmlPayloadText, encodeZeroWidth, decodeZeroWidth
 } = StegatrixCore;
 
 function timestamp() {
@@ -65,6 +65,8 @@ function syncPanelOpts(selector, attr, activeMode, exact) {
 /* --- State --- */
 const state = {
   imageEl: null,
+  coverFile: null, // source File of the loaded image; null for the demo image
+  cornerAgreement: 0, // saltRunAgreement of the loaded image
   coverAgreement: 0, // lsbAgreement of the loaded image; near 1 means too smooth to hide in unnoticed
   asciiText: "",
   asciiRows: null,
@@ -305,20 +307,34 @@ function tooBig(img) {
   return true;
 }
 
-// Sample a native-resolution crop from the middle: scaling would blur away the low bits being measured.
-function measureCover(img) {
-  const w = Math.min(512, img.naturalWidth), h = Math.min(512, img.naturalHeight);
-  const c = document.createElement("canvas");
-  c.width = w; c.height = h;
-  const ctx = c.getContext("2d");
-  ctx.drawImage(img, (img.naturalWidth - w) >> 1, (img.naturalHeight - h) >> 1, w, h, 0, 0, w, h);
-  try { return lsbAgreement(ctx.getImageData(0, 0, w, h)); } catch (e) { return 0; }
+// Native-size crop, flattened onto white: canvas stores premultiplied alpha, which would erase bits in transparent pixels.
+function flattenCrop(img, x, y, w, h) {
+  const cvs = document.createElement("canvas");
+  cvs.width = w; cvs.height = h;
+  const c = cvs.getContext("2d");
+  c.fillStyle = "#fff";
+  c.fillRect(0, 0, w, h);
+  c.drawImage(img, -x, -y, img.naturalWidth, img.naturalHeight);
+  return cvs;
 }
 
-function showImagePreview(img, msg) {
+// Crops, not a scaled copy: scaling would blur away the low bits being measured.
+function measureCover(img) {
+  const W = img.naturalWidth, H = img.naturalHeight;
+  const w = Math.min(512, W), h = Math.min(512, H);
+  const rows = Math.min(43, H); // the salt fills the first 43 pixels, which is 43 rows at worst
+  const read = (x, y, cw, ch) => flattenCrop(img, x, y, cw, ch).getContext("2d").getImageData(0, 0, cw, ch);
+  try {
+    state.coverAgreement = lsbAgreement(read((W - w) >> 1, (H - h) >> 1, w, h));
+    state.cornerAgreement = saltRunAgreement(read(0, 0, W, rows));
+  } catch (e) { state.coverAgreement = state.cornerAgreement = 0; }
+}
+
+function showImagePreview(img, msg, file) {
   if (tooBig(img)) return;
   state.imageEl = img;
-  state.coverAgreement = measureCover(img);
+  state.coverFile = file;
+  measureCover(img);
   const p = $("previewImg");
   p.src = img.src;
   p.style.display = "block";
@@ -338,7 +354,7 @@ function loadImageFile(file) {
   img.onload = () => {
     if (tooBig(img)) { URL.revokeObjectURL(url); return; }
     $("previewImg").addEventListener("load", () => URL.revokeObjectURL(url), { once: true }); // preview reuses this URL
-    showImagePreview(img, "Image loaded — forging ASCII.");
+    showImagePreview(img, "Image loaded — forging ASCII.", file);
   };
   img.onerror = () => { URL.revokeObjectURL(url); toast("Could not load that image.", "error"); };
   img.src = url;
@@ -383,7 +399,7 @@ function drawDemoCanvas() {
 function generateDemoImage() {
   const cvs = drawDemoCanvas();
   const img = new Image();
-  img.onload = () => showImagePreview(img, "Demo image loaded.");
+  img.onload = () => showImagePreview(img, "Demo image loaded.", null);
   img.src = cvs.toDataURL("image/png");
 }
 
@@ -537,7 +553,7 @@ function exportAsciiPng() {
       c.fillText(line, 10, 10 + y * ch);
     }
   }
-  cvs.toBlob((blob) => downloadBlob(blob, `stegatrix-ascii-${timestamp()}.png`), "image/png");
+  canvasToPng(cvs).then((blob) => downloadBlob(blob, `stegatrix-ascii-${timestamp()}.png`)).catch((e) => toast(e.message, "error"));
 }
 
 /* --- Home demo: hide a real message in the demo image, then show where it went --- */
@@ -724,25 +740,33 @@ async function runDecrypt() {
   }
 }
 
+// toBlob hands back null when the canvas is past the browser's size limit.
+function canvasToPng(cvs) {
+  return new Promise((resolve, reject) => cvs.toBlob(
+    (blob) => blob ? resolve(blob) : reject(new Error("Your browser couldn't create a PNG this large. Try a smaller image.")),
+    "image/png"
+  ));
+}
+
+// Same name as the source image, so the download doesn't announce itself as a carrier.
+function coverPngName() {
+  const base = (state.coverFile ? state.coverFile.name : "").replace(/\.[^.]*$/, "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "").replace(/^\.+/, "").trim();
+  return (base || "image") + ".png";
+}
+
 // PNG blob of the source image (natural resolution) with the payload embedded.
 // AES payloads use the keyed, marker-free layout; everything else uses the public marker layout.
 async function makeStegoPngBlob(payload) {
   const img = state.imageEl;
-  const cvs = document.createElement("canvas");
-  cvs.width = img.naturalWidth || img.width;
-  cvs.height = img.naturalHeight || img.height;
+  const cvs = flattenCrop(img, 0, 0, img.naturalWidth, img.naturalHeight);
   const c = cvs.getContext("2d");
-  // Flatten onto white: canvas stores premultiplied alpha, which would erase bits in transparent pixels.
-  c.fillStyle = "#fff";
-  c.fillRect(0, 0, cvs.width, cvs.height);
-  c.drawImage(img, 0, 0, cvs.width, cvs.height);
   let imageData;
   try { imageData = c.getImageData(0, 0, cvs.width, cvs.height); }
   catch (e) { throw new Error("Cannot read image pixels for embedding."); }
   if (payloadMode(payload) === "aes") await embedPayloadKeyed(imageData, payload, $("aesPassword").value);
   else embedPayloadInImageData(imageData, payload);
   c.putImageData(imageData, 0, 0);
-  return new Promise((resolve) => cvs.toBlob(resolve, "image/png"));
+  return canvasToPng(cvs);
 }
 
 // Capacity estimator for PNG mode
@@ -752,26 +776,30 @@ function updateCapacity() {
   if (state.settings.stegoMode !== "png") { box.style.display = "none"; return; }
   box.style.display = "block";
   if (!state.imageEl) { box.innerHTML = "<span class='bad'>Load an image to estimate capacity.</span>"; return; }
-  const w = state.imageEl.naturalWidth || state.imageEl.width;
-  const h = state.imageEl.naturalHeight || state.imageEl.height;
-  const capBits = w * h * 3;
-  const capBytes = Math.floor(capBits / 8);
-  const payload = state.encryptedPayload || "";
-  const needBytes = payload ? pngBytesNeeded(payload) : 0;
-  const fits = payload && needBytes <= capBytes;
-  let html = `Capacity: <b>${capBytes.toLocaleString()}</b> bytes (${w}×${h}×3 bits).`;
+  const w = state.imageEl.naturalWidth, h = state.imageEl.naturalHeight;
+  const payload = state.encryptedPayload;
+  const keyed = payloadMode(payload) === "aes";
+  // Compare exactly what embedding checks: ciphertext size for the keyed layout, everything for the marker layout.
+  const capBytes = keyed ? keyedMaxBytes(w * h) : Math.floor(w * h * 3 / 8);
+  let html = `Capacity: <b>${capBytes.toLocaleString()}</b> bytes (${w}×${h} image).`;
   if (payload) {
-    html += fits
-      ? ` Payload needs <b>${needBytes.toLocaleString()}</b> bytes — <span class="ok">fits</span>`
-      : ` Payload needs <b>${needBytes.toLocaleString()}</b> bytes — <span class="bad">too large</span>`;
+    const needBytes = pngBytesNeeded(payload) - (keyed ? 32 : 0); // 32 = salt, length and IV, which the keyed limit already allows for
+    html += ` ${keyed ? "Encrypted message" : "Payload"} needs <b>${needBytes.toLocaleString()}</b> bytes — `
+      + (needBytes <= capBytes ? `<span class="ok">fits</span>` : `<span class="bad">too large</span>`);
   } else {
     html += " <span class='bad'>No payload yet.</span>";
   }
   box.innerHTML = html;
-  warn.textContent = (payload && payloadMode(payload) !== "aes"
+
+  const notes = [payload && !keyed
     ? "Without AES-GCM the PNG carries a public marker, so anyone with Stegatrix can read it. JPEG/WebP compression will also destroy the hidden bits."
-    : "PNG only — JPEG/WebP compression will destroy hidden bits.")
-    + (state.coverAgreement > 0.6 ? " This image is very smooth, so the changed bits will show up in its LSB plane. A noisy photo hides a message better." : "");
+    : "PNG only — JPEG/WebP compression will destroy hidden bits."];
+  if (keyed) {
+    if (state.coverAgreement > 0.6) notes.push("This image is very smooth, so the changed bits will show up in its LSB plane. A noisy photo hides a message better.");
+    if (state.cornerAgreement >= 0.75) notes.push("The top-left corner of this image is too flat, and part of the hidden data always goes there. A different photo would hide it better.");
+    if (state.coverFile && /^image\/(jpeg|webp)$/.test(state.coverFile.type)) notes.push("Good to know: this image was a JPEG or WebP. Compression leaves patterns, so specialised analysis can detect the changes. An image that was never compressed, or one you scaled down first, is safer.");
+  }
+  warn.innerHTML = notes.map((n) => `<p>${n}</p>`).join("");
   warn.className = "warn show";
 }
 
@@ -808,7 +836,7 @@ async function runHide(e) {
       out.textContent = buildAsciiBlock(state.asciiText, payload);
       toast("Payload appended to ASCII block. Copy or export the TXT.", "success");
     } else if (mode === "png") {
-      downloadBlob(blob, `stegatrix-stego-${timestamp()}.png`);
+      downloadBlob(blob, coverPngName());
       out.textContent = "PNG exported with hidden payload (LSB). Re-import to extract.";
       toast("Stego PNG exported.", "success");
     } else if (mode === "html") {
