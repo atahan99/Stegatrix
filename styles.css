@@ -52,6 +52,8 @@ header.app{display:flex;flex-wrap:wrap;align-items:center;gap:0 18px}
   color:var(--text);background:none;border:0;padding:0;cursor:pointer;min-height:44px;
 }
 .tagline{color:var(--muted);font-size:14px}
+.repo-link{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;margin:0 -11px 0 auto;color:var(--muted);transition:color .15s var(--ease)}
+.repo-link:hover{color:var(--text)}
 .workflow{display:flex;gap:22px;align-items:center;width:100%;margin-top:10px}
 
 /* ---------- Screens ---------- */
@@ -213,7 +215,6 @@ pre.ascii.theme-green{color:var(--ok)}
 .payload-meta{font-size:13px;color:var(--muted);margin-top:6px;font-family:var(--mono)}
 .payload-meta .rdy{color:var(--ok)}
 kbd{font-family:var(--mono);background:var(--surface-2);border:1px solid var(--line);border-radius:var(--radius);padding:1px 6px;font-size:12px}
-hr.sep{border:none;border-top:1px solid var(--line);margin:18px 0}
 
 /* ---------- Toasts ---------- */
 #toasts,#toasts > div{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
@@ -231,7 +232,6 @@ hr.sep{border:none;border-top:1px solid var(--line);margin:18px 0}
 ul.limits{margin:0;padding-left:18px;color:var(--muted);font-size:15px;max-width:72ch}
 ul.limits li{margin:8px 0}
 ul.limits b{color:var(--text);font-weight:600}
-.about-links{display:flex;flex-wrap:wrap;gap:10px}
 
 /* ---------- Step bar ---------- */
 .step{
@@ -258,6 +258,8 @@ ul.limits b{color:var(--text);font-weight:600}
 
 @media (max-width:560px){
   .wrap{padding:16px 16px 48px}
+  .tagline{order:1;flex-basis:100%}
+  .workflow{order:2}
   .hero h1{font-size:26px}
   .hero{gap:12px}
   .view-switch{margin-top:8px}
