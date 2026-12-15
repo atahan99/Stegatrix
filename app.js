@@ -19,10 +19,6 @@ function debounce(fn, ms) {
   return function (...args) { clearTimeout(t); t = setTimeout(() => fn.apply(this, args), ms); };
 }
 
-function getPayload() {
-  return state.encryptedPayload || $("payloadOut").textContent;
-}
-
 function copyText(text, opts) {
   opts = opts || {};
   if (!text) { toast(opts.empty || "Nothing to copy yet.", "error"); return Promise.reject(); }
@@ -36,6 +32,17 @@ function copyText(text, opts) {
     },
     () => toast("Copy failed.", "error")
   );
+}
+
+// Disables the button and shows `label` on it until `work` settles. Errors become a toast.
+async function withBusy(btn, label, work) {
+  const text = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = label;
+  await new Promise((r) => setTimeout(r, 50)); // lets the label paint before heavy synchronous work blocks the page
+  try { await work(); }
+  catch (e) { toast(e.message || "Something went wrong.", "error"); }
+  finally { btn.textContent = text; btn.disabled = false; }
 }
 
 function wireDropzone(zone, input, onFile) {
@@ -79,6 +86,32 @@ const state = {
     stegoMode: "ascii"
   }
 };
+
+let rev = 0; // bumped whenever inputs or carriers change, so slow work can tell its result is stale
+
+function dropStego() {
+  rev++;
+  state.stegoReady = false;
+  $("stegoOut").textContent = "";
+  refreshWizard();
+}
+
+function dropPayload() {
+  state.encryptedPayload = "";
+  $("payloadOut").textContent = "";
+  $("plainOut").textContent = "";
+  updatePayloadMeta();
+  updateCapacity();
+  dropStego();
+}
+
+// The cover image stays loaded; everything secret goes.
+function resetSession() {
+  ["secret", "caesarShift", "vigenereKey", "xorKey", "aesPassword", "importText", "decCaesar", "decKey", "decPassword"]
+    .forEach((id) => { $(id).value = $(id).defaultValue; });
+  dropPayload();
+  setCarrier("", null, "");
+}
 
 /* --- Wizard (Create / Recover stepped flow) --- */
 const PATHS = {
@@ -191,13 +224,13 @@ function refreshWizard() {
 }
 
 function startPath(path) {
+  resetSession();
   wizard.path = path;
-  state.stegoReady = false;
   goTo(PATHS[path][0].id);
 }
 
 function goHome() {
-  state.stegoReady = false;
+  resetSession();
   goTo("home");
 }
 
@@ -208,7 +241,7 @@ function bindWizard() {
   $("btnBack").addEventListener("click", () => {
     if (wizard.screen === "home") return;
     const idx = stepIndex(wizard.screen);
-    if (idx <= 0) goTo("home");
+    if (idx <= 0) goHome();
     else goTo(pathSteps()[idx - 1].id);
   });
   $("btnNext").addEventListener("click", () => {
@@ -291,7 +324,7 @@ function showImagePreview(img, msg) {
   p.style.display = "block";
   renderAscii();
   updateCapacity();
-  refreshWizard();
+  dropStego();
   toast(msg, "success");
 }
 
@@ -463,7 +496,7 @@ function renderAscii() {
     out.textContent = state.asciiText; // fast path: single assignment
     out.style.textShadow = "0 0 6px currentColor";
   }
-  refreshWizard();
+  dropStego(); // the ASCII and HTML carriers contain this art
 }
 
 const renderAsciiDebounced = debounce(renderAscii, 120);
@@ -614,20 +647,20 @@ function bindDemo() {
   }));
   $("demoForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const out = $("demoSecret"), btn = $("demoReveal");
-    btn.disabled = true;
-    out.className = "secret-out";
-    out.textContent = "Deriving the key and reading the hidden bits…";
-    try {
-      const msg = await openPayloadKeyed(demo.stego, $("demoPassword").value);
-      void out.offsetWidth; // restart the reveal animation on repeat reveals
-      out.textContent = msg;
-      out.classList.add("revealed");
-    } catch (err) {
-      out.textContent = err.message;
-      out.classList.add("failed");
-    }
-    btn.disabled = false;
+    const out = $("demoSecret");
+    await withBusy($("demoReveal"), "Deriving key…", async () => {
+      out.className = "secret-out";
+      out.textContent = "Deriving the key and reading the hidden bits…";
+      try {
+        const msg = await openPayloadKeyed(demo.stego, $("demoPassword").value);
+        void out.offsetWidth; // restart the reveal animation on repeat reveals
+        out.textContent = msg;
+        out.classList.add("revealed");
+      } catch (err) {
+        out.textContent = err.message;
+        out.classList.add("failed");
+      }
+    });
     out.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   });
 }
@@ -652,7 +685,7 @@ function cipherFields(source) {
 
 function updatePayloadMeta() {
   const el = $("payloadMeta");
-  const payload = getPayload();
+  const payload = state.encryptedPayload;
   if (!payload) { el.textContent = ""; return; }
   const bytes = stringToUtf8Bytes(payload).length;
   el.innerHTML = `${bytes.toLocaleString()} bytes · <span class="rdy">ready to hide</span>`;
@@ -662,24 +695,29 @@ async function runEncrypt() {
   const text = $("secret").value;
   if (!text) { toast("Empty secret message.", "error"); return; }
   const mode = state.settings.cipherMode;
-  try {
-    const payload = await applyCipher(mode, text, cipherFields("encrypt"), true);
+  const fields = cipherFields("encrypt");
+  dropPayload();
+  const at = rev;
+  await withBusy($("encryptBtn"), mode === "aes" ? "Deriving key…" : "Encoding…", async () => {
+    const payload = await applyCipher(mode, text, fields, true);
+    if (at !== rev) return;
     state.encryptedPayload = payload;
     $("payloadOut").textContent = payload;
     updatePayloadMeta();
     updateCapacity();
     refreshWizard();
     toast(mode === "aes" ? "Encrypted with AES-GCM." : "Encoded (puzzle mode).", "success");
-  } catch (e) {
-    toast(e.message || "Encryption failed.", "error");
-  }
+  });
 }
 
 async function runDecrypt() {
-  const payload = getPayload();
+  const payload = state.encryptedPayload;
   if (!payload) { toast("No payload to decrypt.", "error"); return; }
+  const at = rev;
   try {
-    $("plainOut").textContent = await applyCipher(null, payload, cipherFields("encrypt"), false);
+    const text = await applyCipher(null, payload, cipherFields("encrypt"), false);
+    if (at !== rev) return;
+    $("plainOut").textContent = text;
     toast("Decrypted.", "success");
   } catch (e) {
     toast(e.message || "Decryption failed.", "error");
@@ -747,49 +785,45 @@ function extractHtmlPayload(htmlText) {
 }
 
 
-async function downloadStegoPng(payload, after) {
-  let blob;
-  try { blob = await makeStegoPngBlob(payload); }
-  catch (e) { toast(e.message, "error"); return; }
-  downloadBlob(blob, `stegatrix-stego-${timestamp()}.png`);
-  toast("Stego PNG exported.", "success");
-  if (after) after();
-}
-
 function downloadHtmlArtifact(payload, okMsg) {
   downloadText(buildHtmlArtifact(state.asciiText, payload), `stegatrix-artifact-${timestamp()}.html`, "text/html;charset=utf-8");
   toast(okMsg, "success");
 }
 
-function runHide() {
-  const payload = getPayload();
+async function runHide(e) {
+  if (e.detail > 1) return; // second half of a double click: fast modes are already done by then
+  const payload = state.encryptedPayload;
   if (!payload) { toast("Encrypt a message first — no payload to hide.", "error"); return; }
   const mode = state.settings.stegoMode;
   const out = $("stegoOut");
+  if (mode === "png" && !state.imageEl) { toast("No image selected for PNG stego.", "error"); return; }
 
-  if (mode === "ascii") {
-    out.textContent = buildAsciiBlock(state.asciiText, payload);
-    markStegoReady();
-    toast("Payload appended to ASCII block. Copy or export the TXT.", "success");
-  } else if (mode === "png") {
-    if (!state.imageEl) { toast("No image selected for PNG stego.", "error"); return; }
-    downloadStegoPng(payload, () => {
+  dropStego();
+  const at = rev;
+  const keyed = mode === "png" && payloadMode(payload) === "aes";
+  await withBusy($("hideBtn"), keyed ? "Deriving key…" : "Hiding…", async () => {
+    const blob = mode === "png" ? await makeStegoPngBlob(payload) : null;
+    if (at !== rev) return;
+    if (mode === "ascii") {
+      out.textContent = buildAsciiBlock(state.asciiText, payload);
+      toast("Payload appended to ASCII block. Copy or export the TXT.", "success");
+    } else if (mode === "png") {
+      downloadBlob(blob, `stegatrix-stego-${timestamp()}.png`);
       out.textContent = "PNG exported with hidden payload (LSB). Re-import to extract.";
-      markStegoReady();
-    });
-  } else if (mode === "html") {
-    downloadHtmlArtifact(payload, "HTML artifact downloaded.");
-    out.textContent = "Self-contained HTML artifact downloaded (stegatrix-artifact-*.html). It contains the ASCII art plus the embedded payload. Re-import it to recover.";
+      toast("Stego PNG exported.", "success");
+    } else if (mode === "html") {
+      downloadHtmlArtifact(payload, "HTML artifact downloaded.");
+      out.textContent = "Self-contained HTML artifact downloaded (stegatrix-artifact-*.html). It contains the ASCII art plus the embedded payload. Re-import it to recover.";
+    } else if (mode === "zw") {
+      const zw = encodeZeroWidth(payload);
+      const cover = ($("zwCover").value || "").trim() || "hello there";
+      const parts = cover.split(" ");
+      parts[0] = parts[0] + zw;
+      out.textContent = parts.join(" ");
+      toast("Zero-width text ready — use Copy (invisible chars are included).", "warn");
+    }
     markStegoReady();
-  } else if (mode === "zw") {
-    const zw = encodeZeroWidth(payload);
-    const cover = ($("zwCover").value || "").trim() || "hello there";
-    const parts = cover.split(" ");
-    parts[0] = parts[0] + zw;
-    out.textContent = parts.join(" ");
-    markStegoReady();
-    toast("Zero-width text ready — use Copy (invisible chars are included).", "warn");
-  }
+  });
 }
 /* --- Import / Decode --- */
 // The envelope decides the mode; a PNG without a marker can only be a keyed AES one.
@@ -797,6 +831,7 @@ const carrierMode = () => state.keyedPng ? "aes" : payloadMode(state.extractedPa
 
 // The one way to load, replace or clear what Recover works on. Nothing from the previous carrier stays on screen.
 function setCarrier(payload, keyedPng, shown) {
+  rev++;
   state.extractedPayload = payload;
   state.keyedPng = keyedPng;
   $("extractOut").textContent = shown;
@@ -876,18 +911,19 @@ async function runRecover() {
   if (!mode) { toast("Nothing extracted yet — import an artifact first.", "error"); return; }
   if (mode !== "aes" && !$("allowUnverified").checked) { toast("This message is not encrypted. Tick the box to show it anyway.", "error"); return; }
   if (state.keyedPng && !fields.aesPassword) { toast("Enter the password the PNG was hidden with.", "error"); return; }
-  try {
-    $("recoverOut").textContent = state.keyedPng
+  const at = rev;
+  await withBusy($("recoverBtn"), mode === "aes" ? "Deriving key…" : "Decoding…", async () => {
+    const text = state.keyedPng
       ? await openPayloadKeyed(state.keyedPng, fields.aesPassword)
       : await applyCipher(null, state.extractedPayload, fields, false);
+    if (at !== rev) return;
+    $("recoverOut").textContent = text;
     if (mode === "aes") toast("Message recovered.", "success");
     else {
       $("recoverWarn").className = "warn show";
       toast("Message decoded. It was not encrypted, so anyone could have written it.", "warn");
     }
-  } catch (e) {
-    toast(e.message || "Recovery failed.", "error");
-  }
+  });
 }
 
 /* --- Export --- */
@@ -903,7 +939,7 @@ function downloadText(text, filename, mime) {
 }
 
 function exportPayloadJson() {
-  const payload = getPayload();
+  const payload = state.encryptedPayload;
   if (!payload) { toast("No payload — encrypt a message first.", "error"); return; }
   downloadText(payload, `stegatrix-payload-${timestamp()}.json`, "application/json");
   toast("Payload JSON exported.", "success");
@@ -1012,18 +1048,13 @@ function init() {
   $("exportAsciiPng").addEventListener("click", exportAsciiPng);
 
   // --- Cipher ---
-  $("cipherMode").addEventListener("change", (e) => { state.settings.cipherMode = e.target.value; syncCipherUi(); });
+  $("cipherMode").addEventListener("change", (e) => { state.settings.cipherMode = e.target.value; syncCipherUi(); dropPayload(); });
+  ["secret", "caesarShift", "vigenereKey", "xorKey", "aesPassword"].forEach((id) => $(id).addEventListener("input", dropPayload));
   $("encryptBtn").addEventListener("click", runEncrypt);
   $("decryptBtn").addEventListener("click", runDecrypt);
   $("clearCipher").addEventListener("click", () => {
     $("secret").value = "";
-    $("payloadOut").textContent = "";
-    $("plainOut").textContent = "";
-    state.encryptedPayload = "";
-    state.stegoReady = false;
-    updatePayloadMeta();
-    updateCapacity();
-    refreshWizard();
+    dropPayload();
   });
 
   // --- Stego ---
@@ -1034,8 +1065,12 @@ function init() {
     if (e.target.value === "zw") { warn.textContent = "Experimental: may be stripped by websites, editors, or messengers."; warn.className = "warn show"; }
     else if (e.target.value === "png") { /* handled by updateCapacity */ }
     else warn.className = "warn";
+    // PNG and HTML are downloaded, so the output box only holds a status line: nothing to copy or save.
+    $("copyStego").hidden = $("saveStegoTxt").hidden = e.target.value === "png" || e.target.value === "html";
     updateCapacity();
+    dropStego();
   });
+  $("zwCover").addEventListener("input", dropStego);
   $("hideBtn").addEventListener("click", runHide);
   $("saveStegoTxt").addEventListener("click", () => {
     const text = $("stegoOut").textContent;
@@ -1083,7 +1118,7 @@ function init() {
 
   $("puzzleModes").addEventListener("change", (e) => {
     $("cipherModeField").hidden = !e.target.checked;
-    if (!e.target.checked) { $("cipherMode").value = "aes"; state.settings.cipherMode = "aes"; syncCipherUi(); }
+    if (!e.target.checked && state.settings.cipherMode !== "aes") { $("cipherMode").value = state.settings.cipherMode = "aes"; syncCipherUi(); dropPayload(); }
   });
 
   syncCipherUi();
