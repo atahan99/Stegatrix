@@ -19,19 +19,15 @@ function debounce(fn, ms) {
   return function (...args) { clearTimeout(t); t = setTimeout(() => fn.apply(this, args), ms); };
 }
 
-function copyText(text, opts) {
-  opts = opts || {};
-  if (!text) { toast(opts.empty || "Nothing to copy yet.", "error"); return Promise.reject(); }
-  return navigator.clipboard.writeText(text).then(
-    () => {
-      if (opts.btn) {
-        const o = opts.btn.textContent;
-        opts.btn.textContent = "Copied!";
-        setTimeout(() => (opts.btn.textContent = o), 1200);
-      } else if (opts.ok) toast(opts.ok, "success");
-    },
-    () => toast("Copy failed.", "error")
-  );
+async function copyText(text, opts) {
+  if (!text) { toast("Nothing to copy yet.", "error"); return; }
+  try { await navigator.clipboard.writeText(text); } // clipboard is undefined outside secure contexts
+  catch (e) { toast("Copy failed.", "error"); return; }
+  if (opts.btn) {
+    const label = opts.btn.dataset.label ||= opts.btn.textContent; // a second click would otherwise read "Copied!"
+    opts.btn.textContent = "Copied!";
+    setTimeout(() => (opts.btn.textContent = label), 1200);
+  } else toast(opts.ok, "success");
 }
 
 // Disables the button and shows `label` on it until `work` settles. Errors become a toast.
@@ -209,19 +205,13 @@ function refreshWizard() {
     btnNext.title = unlocked ? "" : "Complete this step’s action first";
   }
 
-  const finish = $("finishStrip");
-  if (finish) {
-    const showFinish = wizard.screen === "stego" && state.stegoReady;
-    finish.hidden = !showFinish;
-    if (showFinish) {
-      const hint = $("finishHint");
-      if (hint) {
-        const mode = state.settings.stegoMode;
-        hint.textContent = mode === "png" || mode === "html"
-          ? "Artifact downloaded. You can recover it anytime, or export extras below."
-          : "Artifact ready below. Copy or save it, then recover anytime.";
-      }
-    }
+  const showFinish = wizard.screen === "stego" && state.stegoReady;
+  $("finishStrip").hidden = !showFinish;
+  if (showFinish) {
+    const mode = state.settings.stegoMode;
+    $("finishHint").textContent = mode === "png" || mode === "html"
+      ? "Artifact downloaded. You can recover it anytime, or export extras below."
+      : "Artifact ready below. Copy or save it, then recover anytime.";
   }
 }
 
@@ -258,8 +248,7 @@ function bindWizard() {
   });
   $("btnRestart").addEventListener("click", goHome);
   $("gotoDecode").addEventListener("click", () => startPath("recover"));
-  const title = $("homeTitle");
-  title.addEventListener("click", goHome);
+  $("homeTitle").addEventListener("click", goHome);
 }
 
 const CHARSETS = {
@@ -430,7 +419,7 @@ function buildAscii() {
     return null;
   }
 
-  const chars = activeCharset();
+  const chars = Array.from(activeCharset()); // by code point, so emoji stay whole
   const nChars = chars.length;
   const cf = contrastFactor(s.contrast);
   const bright = s.brightness;
@@ -486,7 +475,7 @@ function renderAscii() {
     // Build one HTML string (assigned once) with a span per char run.
     let html = "";
     for (let y = 0; y < built.lines.length; y++) {
-      const line = built.lines[y];
+      const line = Array.from(built.lines[y]);
       const colors = built.colorLines[y];
       for (let x = 0; x < line.length; x++) {
         const c = visColor(colors[x][0], colors[x][1], colors[x][2]);
@@ -500,7 +489,7 @@ function renderAscii() {
     // magenta/cyan split glow by column position
     let html = "";
     for (let y = 0; y < built.lines.length; y++) {
-      const line = built.lines[y];
+      const line = Array.from(built.lines[y]);
       for (let x = 0; x < line.length; x++) {
         const color = x < line.length / 2 ? "var(--magenta)" : "var(--cyan)";
         html += `<span style="color:${color};text-shadow:0 0 6px ${color}">${escapeHtml(line[x])}</span>`;
@@ -525,7 +514,7 @@ function exportAsciiPng() {
   const fs = Math.max(6, s.fontSize + 3); // a touch larger for crisp raster
   const cw = fs * 0.6;
   const ch = fs * s.lineHeight * 1.15;
-  const cols = built.lines[0] ? built.lines[0].length : 1;
+  const cols = built.width;
   const rows = built.lines.length;
   const cvs = document.createElement("canvas");
   cvs.width = Math.ceil(cols * cw) + 20;
@@ -543,10 +532,11 @@ function exportAsciiPng() {
   for (let y = 0; y < rows; y++) {
     const line = built.lines[y];
     if (useColor && built.colorLines) {
-      for (let x = 0; x < line.length; x++) {
+      const chars = Array.from(line);
+      for (let x = 0; x < chars.length; x++) {
         const col = visColor(built.colorLines[y][x][0], built.colorLines[y][x][1], built.colorLines[y][x][2]);
         c.fillStyle = `rgb(${col[0]},${col[1]},${col[2]})`;
-        c.fillText(line[x], 10 + x * cw, 10 + y * ch);
+        c.fillText(chars[x], 10 + x * cw, 10 + y * ch);
       }
     } else {
       c.fillStyle = monoColor;
@@ -973,8 +963,7 @@ function exportPayloadJson() {
   toast("Payload JSON exported.", "success");
 }
 function exportReadme() {
-  const txt = README_TEXT;
-  downloadText(txt, `stegatrix-instructions-${timestamp()}.txt`);
+  downloadText(README_TEXT, `stegatrix-instructions-${timestamp()}.txt`);
   toast("Instructions exported.", "success");
 }
 
@@ -1056,14 +1045,8 @@ function init() {
   });
   $("customCharset").addEventListener("input", (e) => { state.settings.customCharset = e.target.value; renderAsciiDebounced(); });
   $("invert").addEventListener("change", (e) => { state.settings.invert = e.target.checked; renderAscii(); });
-  $("colorMode").addEventListener("change", (e) => {
-    if (e.target.checked) { state.settings.theme = "color"; $("theme").value = "color"; }
-    else if (state.settings.theme === "color") { state.settings.theme = "mono"; $("theme").value = "mono"; }
-    renderAscii();
-  });
   $("theme").addEventListener("change", (e) => {
     state.settings.theme = e.target.value;
-    $("colorMode").checked = e.target.value === "color";
     renderAscii();
   });
 
@@ -1091,7 +1074,6 @@ function init() {
     const warn = $("stegoWarn");
     $("zwCoverField").style.display = e.target.value === "zw" ? "" : "none";
     if (e.target.value === "zw") { warn.textContent = "Experimental: may be stripped by websites, editors, or messengers."; warn.className = "warn show"; }
-    else if (e.target.value === "png") { /* handled by updateCapacity */ }
     else warn.className = "warn";
     // PNG and HTML are downloaded, so the output box only holds a status line: nothing to copy or save.
     $("copyStego").hidden = $("saveStegoTxt").hidden = e.target.value === "png" || e.target.value === "html";
@@ -1123,17 +1105,13 @@ function init() {
 
   // --- Copy buttons (copy the textContent of a target output box) ---
   document.querySelectorAll("[data-copy]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const target = $(btn.getAttribute("data-copy"));
-      copyText(target ? target.textContent : "", { btn });
-    });
+    btn.addEventListener("click", () => copyText($(btn.getAttribute("data-copy")).textContent, { btn }));
   });
 
   // --- Password show/hide toggles ---
   document.querySelectorAll(".pw-toggle").forEach((btn) => {
     btn.addEventListener("click", () => {
       const input = $(btn.getAttribute("data-target"));
-      if (!input) return;
       const show = input.type === "password";
       input.type = show ? "text" : "password";
       btn.textContent = show ? "hide" : "show";
