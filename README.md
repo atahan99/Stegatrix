@@ -29,7 +29,7 @@ You can do the same with your own image.
 | HTML page | A script tag in a standalone page | Anything that keeps the file intact |
 | Zero-width text | Invisible characters after the first word of a sentence | Experimental. Many editors, websites and messengers strip them. |
 
-[Design and file formats](docs/design.md) covers the encryption, the byte layouts and why it's built this way. Stegatrix also has a few breakable ciphers for CTF-style puzzles, clearly marked as not secure.
+[How Stegatrix works](docs/how-it-works.md) covers the encryption, the byte layouts and why it's built this way. Stegatrix also has a few breakable ciphers for CTF-style puzzles, clearly marked as not secure.
 
 ## What it protects
 
