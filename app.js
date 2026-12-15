@@ -128,7 +128,7 @@ const PATHS = {
     { id: "stego", label: "Hide" }
   ],
   recover: [
-    { id: "import", label: "Import" },
+    { id: "import", label: "Open" },
     { id: "recover", label: "Recover" }
   ]
 };
@@ -856,7 +856,7 @@ async function makeStegoPng(payload) {
   else embedPayloadInImageData(imageData, payload);
   c.putImageData(imageData, 0, 0);
   const { changed, values } = lsbChanges(before, imageData);
-  const saltK = keyed ? Math.max(1, Math.min(960, cvs.width) / ($("stegoOut").clientWidth || 960)) : 0;
+  const saltK = keyed ? Math.max(1, Math.min(960, cvs.width) / ($("capacityBox").clientWidth || 960)) : 0;
   const frames = Object.assign(renderViews(imageData, changed, ["image", "lsb", "changes"], saltK), { values, keyed, total: cvs.width * cvs.height * 3 });
   return { blob: await canvasToPng(cvs), frames };
 }
@@ -868,7 +868,7 @@ function updateCapacity() {
   const mode = state.settings.stegoMode;
   box.hidden = mode !== "png";
   if (mode !== "png") {
-    warn.textContent = "Experimental: may be stripped by websites, editors, or messengers.";
+    warn.textContent = "Experimental. Many websites, editors and messengers strip these characters.";
     warn.hidden = mode !== "zw";
     return;
   }
@@ -881,7 +881,7 @@ function updateCapacity() {
   let html = `Capacity: <b>${capBytes.toLocaleString()}</b> bytes (${w}×${h} image).`;
   if (payload) {
     const needBytes = pngBytesNeeded(payload) - (keyed ? 32 : 0); // 32 = salt, length and IV, which the keyed limit already allows for
-    html += ` ${keyed ? "Encrypted message" : "Payload"} needs <b>${needBytes.toLocaleString()}</b> bytes — `
+    html += ` ${keyed ? "Encrypted message" : "Payload"} needs <b>${needBytes.toLocaleString()}</b> bytes: `
       + (needBytes <= capBytes ? `<span class="ok">fits</span>` : `<span class="bad">too large</span>`);
   } else {
     html += " <span class='bad'>No payload yet.</span>";
@@ -889,12 +889,12 @@ function updateCapacity() {
   box.innerHTML = html;
 
   const notes = [payload && !keyed
-    ? "Without AES-GCM the PNG carries a public marker, so anyone with Stegatrix can read it. JPEG/WebP compression will also destroy the hidden bits."
-    : "PNG only — JPEG/WebP compression will destroy hidden bits."];
+    ? "Without AES-GCM the PNG carries a public marker, so anyone with Stegatrix can read it. Send the PNG as a file: JPEG or WebP compression destroys the message."
+    : "Send the PNG as a file. JPEG or WebP compression, which most chat apps apply, destroys the message."];
   if (keyed) {
     if (state.coverAgreement > 0.6) notes.push("This image is very smooth, so the changed bits will show up in its LSB plane. A noisy photo hides a message better.");
     if (state.cornerAgreement >= 0.75) notes.push("The top-left corner of this image is too flat, and part of the hidden data always goes there. A different photo would hide it better.");
-    if (state.coverFile && /^image\/(jpeg|webp)$/.test(state.coverFile.type)) notes.push("Good to know: this image was a JPEG or WebP. Compression leaves patterns, so specialised analysis can detect the changes. An image that was never compressed, or one you scaled down first, is safer.");
+    if (state.coverFile && /^image\/(jpeg|webp)$/.test(state.coverFile.type)) notes.push("This image was a JPEG or WebP. Compression leaves patterns, so specialised analysis can detect the changes. An image that was never compressed, or one you scaled down first, is safer.");
   }
   warn.innerHTML = notes.map((n) => `<p>${n}</p>`).join("");
   warn.hidden = false;
@@ -934,22 +934,20 @@ async function runHide(e) {
     if (at !== rev) return;
     if (mode === "ascii") {
       out.textContent = buildAsciiBlock(state.asciiText, payload);
-      toast("Payload appended to ASCII block. Copy or export the TXT.", "success");
+      toast("Text ready. Copy or save it.", "success");
     } else if (mode === "png") {
       downloadBlob(png.blob, coverPngName());
-      out.textContent = "PNG exported with hidden payload (LSB). Re-import to extract.";
       setViewer("stego", png.frames, STEGO_VIEWS);
-      toast("Stego PNG exported.", "success");
+      toast("PNG downloaded.", "success");
     } else if (mode === "html") {
-      downloadHtmlArtifact(payload, "HTML artifact downloaded.");
-      out.textContent = "Self-contained HTML artifact downloaded (stegatrix-artifact-*.html). It contains the ASCII art plus the embedded payload. Re-import it to recover.";
+      downloadHtmlArtifact(payload, "HTML page downloaded.");
     } else if (mode === "zw") {
       const zw = encodeZeroWidth(payload);
       const cover = ($("zwCover").value || "").trim() || "hello there";
       const parts = cover.split(" ");
       parts[0] = parts[0] + zw;
       out.textContent = parts.join(" ");
-      toast("Zero-width text ready — use Copy (invisible chars are included).", "warn");
+      toast("Text ready. Use Copy, so the invisible characters come along.", "warn");
     }
     markStegoReady();
   });
@@ -979,7 +977,7 @@ function showExtracted(payload, okMsg) {
 }
 
 function showKeyedPng(imageData) {
-  setCarrier("", imageData, "No visible payload. If this PNG was hidden with an AES password, continue and enter it.");
+  setCarrier("", imageData, "Nothing visible. If this PNG holds an encrypted message, the password on the next step will open it.");
   toast("PNG loaded. Enter the password on the next step.", "success");
 }
 
@@ -1011,7 +1009,7 @@ function handleImportFile(file) {
       catch (e) { toast("Cannot read PNG pixels.", "error", $("importDrop")); return; }
       let payload = "";
       try { payload = extractPayloadFromImageData(imageData); } catch (e) { /* no public marker */ }
-      if (payloadMode(payload)) showExtracted(payload, "Payload extracted from PNG.");
+      if (payloadMode(payload)) showExtracted(payload, "Payload found in the PNG.");
       // It may be a keyed PNG, which can't be told apart from a plain image without the password.
       else showKeyedPng(imageData);
     };
@@ -1024,8 +1022,8 @@ function handleImportFile(file) {
     const reader = new FileReader();
     reader.onload = () => {
       const payload = extractFromText(String(reader.result || ""));
-      if (!payload) { toast("No STEGATRIX payload found in file.", "error", $("importDrop")); return; }
-      showExtracted(payload, "Payload extracted.");
+      if (!payload) { toast("No Stegatrix payload found in that file.", "error", $("importDrop")); return; }
+      showExtracted(payload, "Payload found.");
     };
     reader.onerror = () => toast("Could not read file.", "error", $("importDrop"));
     reader.readAsText(file);
@@ -1039,7 +1037,7 @@ async function runRecover() {
   const mode = carrierMode();
   const fields = cipherFields("recover");
   const btn = $("recoverBtn");
-  if (!mode) { toast("Nothing extracted yet. Import a carrier first.", "error", btn); return; }
+  if (!mode) { toast("Open a carrier first.", "error", btn); return; }
   if (mode !== "aes" && !$("allowUnverified").checked) { toast("This message is not encrypted. Tick the box to show it anyway.", "error", btn); return; }
   if (state.keyedPng && !fields.aesPassword) { toast("Enter the password the PNG was hidden with.", "error", btn); return; }
   const at = rev;
@@ -1081,7 +1079,7 @@ function exportReadme() {
 }
 
 const README_TEXT = [
-  "STEGATRIX: hide an encrypted message in an image, text or web page",
+  "Stegatrix: hide an encrypted message in an image, text or web page",
   "===================================================================",
   "",
   "Runs entirely in the browser. Nothing is uploaded.",
@@ -1093,7 +1091,7 @@ const README_TEXT = [
   " 3. Hide: choose PNG, ASCII text, HTML page or zero-width text.",
   "",
   "RECOVER A MESSAGE",
-  " 1. Import: load the PNG, TXT or HTML file, or paste the text.",
+  " 1. Open: load the PNG, TXT or HTML file, or paste the text.",
   " 2. Recover: enter the password or key. The payload names its own mode.",
   "",
   "LIMITS",
@@ -1111,9 +1109,9 @@ function syncCipherUi() {
   syncPanelOpts(".cipher-opt", "data-for", mode, true);
   const warn = $("cipherWarn");
   if (mode === "caesar" || mode === "atbash" || mode === "vigenere" || mode === "xor") {
-    warn.textContent = "Puzzle cipher only; not secure.";
+    warn.textContent = "This is a puzzle cipher. Anyone can break it.";
   } else if (mode === "base64") {
-    warn.textContent = "Base64 is an encoding, not encryption — not secure.";
+    warn.textContent = "Base64 is an encoding. Anyone can read it.";
   }
   warn.hidden = mode === "aes";
 }
@@ -1137,7 +1135,7 @@ function bindRange(id, key, labelId, fmt) {
 }
 
 function init() {
-  if (!hasWebCrypto()) toast("Web Crypto API unavailable — AES-GCM disabled.", "warn");
+  if (!hasWebCrypto()) toast("This browser has no Web Crypto API, so AES-GCM is unavailable.", "warn");
 
   wireDropzone($("dropzone"), $("fileInput"), loadImageFile);
   wireDropzone($("importDrop"), $("importInput"), handleImportFile);
@@ -1180,8 +1178,7 @@ function init() {
   $("stegoMode").addEventListener("change", (e) => {
     const mode = state.settings.stegoMode = e.target.value;
     $("zwCoverField").hidden = mode !== "zw";
-    // PNG and HTML are downloaded, so the output box only holds a status line: nothing to copy or save.
-    $("copyStego").hidden = $("saveStegoTxt").hidden = mode === "png" || mode === "html";
+    $("stegoOutHead").hidden = $("stegoOut").hidden = mode === "png" || mode === "html"; // those are downloaded
     if (!$("hideBtn").disabled) $("hideBtn").textContent = HIDE_LABELS[mode]; // runHide resyncs once it is done
     updateCapacity();
     dropStego();
@@ -1192,7 +1189,7 @@ function init() {
     const text = $("stegoOut").textContent;
     if (!text) { toast("Nothing to save yet. Hide the message first.", "error", $("saveStegoTxt")); return; }
     downloadText(text, `stegatrix-stego-${timestamp()}.txt`);
-    toast("Stego output saved as .txt", "success");
+    toast("Text saved.", "success");
   });
 
   // --- Import / decode ---
@@ -1202,8 +1199,8 @@ function init() {
     const text = $("importText").value;
     if (!text) { toast("Paste some carrier text first.", "error", $("decodePaste")); return; }
     const payload = extractFromText(text);
-    if (!payload) { toast("No STEGATRIX payload found in pasted text.", "error", $("decodePaste")); return; }
-    showExtracted(payload, "Payload extracted from pasted text.");
+    if (!payload) { toast("No Stegatrix payload found in that text.", "error", $("decodePaste")); return; }
+    showExtracted(payload, "Payload found in the text.");
   });
 
   // --- Demo image ---

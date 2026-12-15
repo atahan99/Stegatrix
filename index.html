@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="icon" type="image/svg+xml" href="favicon.svg" />
 <link rel="preload" href="fonts/geist-latin-wght.woff2" as="font" type="font/woff2" crossorigin />
-<title>Stegatrix — hide encrypted messages in images</title>
+<title>Stegatrix: hide encrypted messages in images</title>
 <meta name="description" content="Hide an AES-encrypted message inside an image, text or web page, entirely in your browser." />
 <link rel="canonical" href="https://stegatrix.cybrsmr.xyz/" />
 <meta name="theme-color" content="#0a0713" />
@@ -78,7 +78,7 @@
         <div class="body">
           <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload image: click or drag and drop">
             <div>Drag &amp; drop an image here, or <strong>click to browse</strong></div>
-            <div class="mini">PNG / JPG / WebP / GIF — processed locally, never uploaded</div>
+            <div class="mini">PNG, JPG, WebP or GIF. It stays on your device.</div>
             <input type="file" id="fileInput" accept="image/*" hidden />
           </div>
           <div class="btns">
@@ -136,11 +136,11 @@
                 <div class="field">
                   <label for="charset">Character set</label>
                   <select id="charset">
-                    <option value="dense">Dense — @%#*+=-:. </option>
-                    <option value="blocks">Blocks — █▓▒░ </option>
-                    <option value="binary">Binary — 01</option>
-                    <option value="cyber">Cyber — @#&amp;$%*+=-:. </option>
-                    <option value="minimal">Minimal — # .</option>
+                    <option value="dense">Dense: @%#*+=-:. </option>
+                    <option value="blocks">Blocks: █▓▒░ </option>
+                    <option value="binary">Binary: 01</option>
+                    <option value="cyber">Cyber: @#&amp;$%*+=-:. </option>
+                    <option value="minimal">Minimal: # .</option>
                     <option value="custom">Custom…</option>
                   </select>
                 </div>
@@ -169,10 +169,10 @@
     <!-- CREATE 2: Encrypt -->
     <div class="screen" data-screen="cipher" hidden>
       <section class="panel">
-        <h1 class="panel-head" tabindex="-1">Encrypt</h1>
+        <h1 class="panel-head" tabindex="-1">Encrypt your message</h1>
         <div class="body">
           <label for="secret">Secret message</label>
-          <textarea id="secret" placeholder="Type the message to encrypt / encode…"></textarea>
+          <textarea id="secret" placeholder="Type your message…"></textarea>
 
           <div class="check puzzle-toggle"><input type="checkbox" id="puzzleModes" /><label for="puzzleModes">Show puzzle ciphers (not secure)</label></div>
           <div class="row cipher-mode-field" id="cipherModeField" hidden>
@@ -206,7 +206,7 @@
               <div class="field">
                 <label for="aesPassword">Password</label>
                 <div class="pw-wrap">
-                  <input type="password" id="aesPassword" placeholder="strong passphrase" autocomplete="new-password" />
+                  <input type="password" id="aesPassword" placeholder="a long passphrase" autocomplete="new-password" />
                   <button type="button" class="pw-toggle" data-target="aesPassword" aria-label="Show password" aria-pressed="false">Show</button>
                 </div>
               </div>
@@ -233,7 +233,7 @@
     <!-- CREATE 3: Hide & finish -->
     <div class="screen" data-screen="stego" hidden>
       <section class="panel">
-        <h1 class="panel-head" tabindex="-1">Hide &amp; finish</h1>
+        <h1 class="panel-head" tabindex="-1">Hide the message</h1>
         <div class="body">
           <label for="stegoMode">Carrier</label>
           <select id="stegoMode">
@@ -247,7 +247,7 @@
           <div class="warn" id="stegoWarn" hidden></div>
 
           <div class="field" id="zwCoverField" hidden>
-            <label for="zwCover">Cover text (zero-width chars hide inside this)</label>
+            <label for="zwCover">Cover text (the invisible characters go after its first word)</label>
             <input type="text" id="zwCover" value="hello there" placeholder="visible carrier text" />
           </div>
 
@@ -256,12 +256,12 @@
           </div>
           <div class="hint">Hides the encrypted message from step 2 in the carrier you picked.</div>
 
-          <div class="output-head">
-            <span class="out-label">Stego output</span>
-            <button class="copybtn" data-copy="stegoOut" id="copyStego" aria-label="Copy carrier text" hidden>Copy</button>
-            <button class="copybtn" id="saveStegoTxt" aria-label="Save carrier text as .txt" hidden>Save .txt</button>
+          <div class="output-head" id="stegoOutHead" hidden>
+            <span class="out-label">Your text</span>
+            <button class="copybtn" data-copy="stegoOut" id="copyStego" aria-label="Copy carrier text">Copy</button>
+            <button class="copybtn" id="saveStegoTxt" aria-label="Save carrier text as .txt">Save .txt</button>
           </div>
-          <div class="output" id="stegoOut"></div>
+          <div class="output" id="stegoOut" hidden></div>
 
           <div id="stegoViewer" hidden>
             <div class="viewer own"><canvas id="stegoCanvas" role="img" aria-label="The PNG you downloaded"></canvas></div>
@@ -274,7 +274,7 @@
           </div>
 
           <div id="finishStrip" class="finish-strip" hidden>
-            <div class="hint" id="finishHint">Artifact ready.</div>
+            <div class="hint" id="finishHint"></div>
             <div class="btns">
               <button type="button" class="btn" id="gotoDecode">Recover it now</button>
             </div>
@@ -282,8 +282,8 @@
               <summary>Advanced exports</summary>
               <div class="tune-body">
                 <div class="btns">
-                  <button class="btn" id="expPayloadJson">Export encrypted payload JSON</button>
-                  <button class="btn" id="expReadme">Export README / instructions TXT</button>
+                  <button class="btn" id="expPayloadJson">Export payload as JSON</button>
+                  <button class="btn" id="expReadme">Export instructions</button>
                 </div>
                 <div class="hint">Filenames include a timestamp, e.g. <kbd>stegatrix-payload-YYYYMMDD-HHMM.json</kbd>.</div>
               </div>
@@ -296,22 +296,22 @@
     <!-- RECOVER: Import -->
     <div class="screen" data-screen="import" hidden>
       <section class="panel">
-        <h1 class="panel-head" tabindex="-1">Import</h1>
+        <h1 class="panel-head" tabindex="-1">Open a carrier</h1>
         <div class="body">
-          <div class="dropzone" id="importDrop" tabindex="0" role="button" aria-label="Import artifact: click or drag and drop">
-            <div>Drop a <strong>PNG / TXT / HTML</strong> artifact, or <strong>click to browse</strong></div>
+          <div class="dropzone" id="importDrop" tabindex="0" role="button" aria-label="Open a carrier: click or drag and drop">
+            <div>Drag &amp; drop a PNG, TXT or HTML file here, or <strong>click to browse</strong></div>
             <input type="file" id="importInput" accept=".png,.txt,.html,.htm,image/png,text/plain,text/html" hidden />
           </div>
           <div class="field" style="margin-top:12px">
-            <label for="importText">…or paste artifact text (ASCII block, zero-width, HTML, or raw payload)</label>
-            <textarea id="importText" placeholder="Paste the Stego output / payload text here…"></textarea>
+            <label for="importText">Or paste carrier text (ASCII block, zero-width text, HTML or a raw payload)</label>
+            <textarea id="importText" placeholder="Paste the text here…"></textarea>
           </div>
           <div class="btns">
-            <button class="btn" id="decodePaste">Decode pasted text</button>
+            <button class="btn" id="decodePaste">Read pasted text</button>
           </div>
           <div class="output-head">
-            <span class="out-label">Extracted payload</span>
-            <button class="copybtn" data-copy="extractOut" id="copyExtract" aria-label="Copy extracted payload">Copy</button>
+            <span class="out-label">Payload found</span>
+            <button class="copybtn" data-copy="extractOut" id="copyExtract" aria-label="Copy payload found">Copy</button>
           </div>
           <div class="output" id="extractOut"></div>
           <div class="warn" id="importWarn" hidden>This message is not encrypted, and nothing proves who wrote it. Anyone could have put it there or changed it.</div>
@@ -328,7 +328,7 @@
           <div class="field dec-opt" data-decfor="caesar" hidden><label for="decCaesar">Caesar shift</label><input type="number" id="decCaesar" value="13" /></div>
           <div class="field dec-opt" data-decfor="vigenere xor" hidden><label for="decKey">Vigenère / XOR key</label><input type="text" id="decKey" placeholder="key" /></div>
           <div class="field dec-opt" data-decfor="aes" hidden>
-            <label for="decPassword">AES password</label>
+            <label for="decPassword">Password</label>
             <div class="pw-wrap">
               <input type="password" id="decPassword" placeholder="password" autocomplete="off" />
               <button type="button" class="pw-toggle" data-target="decPassword" aria-label="Show password" aria-pressed="false">Show</button>
@@ -338,7 +338,7 @@
             <button class="btn primary" id="recoverBtn">Recover message</button>
           </div>
           <div class="output-head">
-            <span class="out-label">Recovered plaintext</span>
+            <span class="out-label">Recovered message</span>
             <button class="copybtn" data-copy="recoverOut" id="copyRecover" aria-label="Copy recovered message">Copy</button>
           </div>
           <div class="warn" id="recoverWarn" hidden>Not encrypted. Anyone could have written this.</div>
@@ -363,12 +363,12 @@
     <summary>About and limits</summary>
     <div class="body">
       <ul class="limits">
-        <li><b>ASCII conversion is lossy and visual only.</b> The original image cannot be reconstructed from ASCII.</li>
-        <li><b>Classical ciphers (Caesar, Atbash, Vigenère, XOR) are puzzle/aesthetic ciphers, not secure.</b></li>
-        <li><b>AES-GCM mode is the secure encryption option</b> (PBKDF2-SHA256 key derivation, random salt + IV).</li>
-        <li><b>LSB steganography can be destroyed</b> by compression, resizing, screenshots, or social-media re-encoding. Export as PNG only.</li>
-        <li><b>Zero-width stego is experimental</b> and may be stripped by websites, editors, or messengers.</li>
-        <li><b>All processing happens locally in your browser.</b> Nothing is uploaded to any server.</li>
+        <li>AES-GCM protects what your message says, as long as the password is strong. It only hides that a message exists in PNGs.</li>
+        <li>Base64, Caesar, Atbash, Vigenère and XOR are puzzles. Anyone can break them.</li>
+        <li>JPEG or WebP compression, resizing, screenshots and most chat apps destroy a message hidden in a PNG.</li>
+        <li>Many editors, websites and messengers strip zero-width text.</li>
+        <li>ASCII art can't be turned back into the original image.</li>
+        <li>Your images, messages and passwords stay in this browser.</li>
       </ul>
       <hr class="sep" />
       <div class="about-links">

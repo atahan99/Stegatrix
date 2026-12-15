@@ -121,7 +121,7 @@ test("PNG embedding rejects payloads over capacity", () => {
 });
 
 test("PNG extraction rejects images without a payload", () => {
-  assert.throws(() => core.extractPayloadFromImageData(imageData(64, 48)), /No STEGATRIX payload/);
+  assert.throws(() => core.extractPayloadFromImageData(imageData(64, 48)), /No Stegatrix payload/);
 });
 
 test("lsbAgreement tells a flat cover from a noisy one", () => {
@@ -157,7 +157,7 @@ test("keyed PNG has no public marker and scatters its bits", async () => {
   const img = imageData(64, 48);
   const before = Uint8ClampedArray.from(img.data);
   await core.embedPayloadKeyed(img, await aesPayload("pw"), "pw");
-  assert.throws(() => core.extractPayloadFromImageData(img), /No STEGATRIX payload/);
+  assert.throws(() => core.extractPayloadFromImageData(img), /No Stegatrix payload/);
   const changed = changedSlots(before, img.data);
   // Sequential embedding would leave the bottom of the image untouched.
   assert.ok(changed[changed.length - 1] > img.data.length * 0.9, "changes reach the end of the image");

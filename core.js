@@ -319,10 +319,10 @@ function extractPayloadFromImageData(imageData) {
   };
   const magicLen = PNG_MAGIC.length; // 7 bytes
   const headerBits = (magicLen + 4) * 8;
-  if (headerBits > totalChannels) throw new Error("No STEGATRIX payload found in this PNG.");
+  if (headerBits > totalChannels) throw new Error("No Stegatrix payload found in this PNG.");
   const headerBytes = bitsToBytes(readBits(headerBits, 0));
   const magic = utf8BytesToString(headerBytes.subarray(0, magicLen));
-  if (magic !== PNG_MAGIC) throw new Error("No STEGATRIX payload found in this PNG.");
+  if (magic !== PNG_MAGIC) throw new Error("No Stegatrix payload found in this PNG.");
   const len = bytesBEToUint32(headerBytes, magicLen);
   if (len <= 0 || (headerBits + len * 8) > totalChannels) throw new Error("PNG payload header is corrupted.");
   const payloadBits = readBits(len * 8, headerBits);
@@ -514,7 +514,7 @@ function buildHtmlArtifact(asciiText, payload) {
   // Script content is raw text (no entity decoding), so store a JSON string with every "<" escaped so the payload can't close the tag.
   const payloadJson = JSON.stringify(payload).replace(/</g, "\\u003c");
   return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><title>Stegatrix Artifact</title>
+<html lang="en"><head><meta charset="utf-8"><title>Stegatrix</title>
 <style>
 body{background:#0a0713;color:#4de8f4;font-family:monospace;margin:0;padding:24px}
 h1{color:#eef3f8;font:700 20px system-ui,sans-serif}
@@ -526,9 +526,8 @@ pre{white-space:pre;font-size:8px;line-height:1;overflow:auto}
 <pre>${asciiEsc}</pre>
 <script type="application/json" id="${HTML_PAYLOAD_ID}">${payloadJson}<\/script>
 <div class="note">
-  <p>A payload is embedded in the script tag with id "${HTML_PAYLOAD_ID}".</p>
-  <p>To recover: open Stegatrix, choose Recover a message, load this HTML file,
-  then enter the password or key it was hidden with.</p>
+  <p>This page carries a message in the script tag with id "${HTML_PAYLOAD_ID}".</p>
+  <p>To read it, open Stegatrix, choose Recover a message, load this file and enter the password or key.</p>
 </div>
 </body></html>`;
 }
