@@ -792,22 +792,30 @@ function runHide() {
   }
 }
 /* --- Import / Decode --- */
-function showExtracted(payload) {
+// The envelope decides the mode; a PNG without a marker can only be a keyed AES one.
+const carrierMode = () => state.keyedPng ? "aes" : payloadMode(state.extractedPayload);
+
+// The one way to load, replace or clear what Recover works on. Nothing from the previous carrier stays on screen.
+function setCarrier(payload, keyedPng, shown) {
   state.extractedPayload = payload;
-  state.keyedPng = null;
-  $("extractOut").textContent = payload;
-  $("decMode").value = payloadMode(payload) || "auto"; // envelopes name their mode
-  syncDecUi();
+  state.keyedPng = keyedPng;
+  $("extractOut").textContent = shown;
+  $("recoverOut").textContent = "";
+  $("recoverWarn").className = "warn";
+  $("allowUnverified").checked = false;
+  syncRecoverUi();
   refreshWizard();
 }
 
+function showExtracted(payload, okMsg) {
+  setCarrier(payload, null, payload);
+  if (carrierMode() === "aes") toast(okMsg, "success");
+  else toast("Message found, but it is not encrypted. Anyone could have written it.", "warn");
+}
+
 function showKeyedPng(imageData) {
-  state.extractedPayload = "";
-  state.keyedPng = imageData;
-  $("extractOut").textContent = "No visible payload. If this PNG was hidden with an AES password, continue and enter it.";
-  $("decMode").value = "aes";
-  syncDecUi();
-  refreshWizard();
+  setCarrier("", imageData, "No visible payload. If this PNG was hidden with an AES password, continue and enter it.");
+  toast("PNG loaded. Enter the password on the next step.", "success");
 }
 
 // Try every text carrier in turn: HTML script tag, ASCII block, zero-width, then a bare envelope.
@@ -836,14 +844,11 @@ function handleImportFile(file) {
       let imageData;
       try { imageData = c.getImageData(0, 0, cvs.width, cvs.height); }
       catch (e) { toast("Cannot read PNG pixels.", "error"); return; }
-      try {
-        showExtracted(extractPayloadFromImageData(imageData));
-        toast("Payload extracted from PNG.", "success");
-      } catch (e) {
-        // No public marker: it may be a keyed PNG, which can't be told apart from a plain image without the password.
-        showKeyedPng(imageData);
-        toast("PNG loaded. Enter the password on the next step.", "success");
-      }
+      let payload = "";
+      try { payload = extractPayloadFromImageData(imageData); } catch (e) { /* no public marker */ }
+      if (payloadMode(payload)) showExtracted(payload, "Payload extracted from PNG.");
+      // It may be a keyed PNG, which can't be told apart from a plain image without the password.
+      else showKeyedPng(imageData);
     };
     img.onerror = () => { URL.revokeObjectURL(url); toast("Could not load PNG.", "error"); };
     img.src = url;
@@ -855,8 +860,7 @@ function handleImportFile(file) {
     reader.onload = () => {
       const payload = extractFromText(String(reader.result || ""));
       if (!payload) { toast("No STEGATRIX payload found in file.", "error"); return; }
-      showExtracted(payload);
-      toast("Payload extracted.", "success");
+      showExtracted(payload, "Payload extracted.");
     };
     reader.onerror = () => toast("Could not read file.", "error");
     reader.readAsText(file);
@@ -867,22 +871,20 @@ function handleImportFile(file) {
 }
 
 async function runRecover() {
-  if (state.keyedPng) {
-    const password = $("decPassword").value;
-    if (!password) { toast("Enter the password the PNG was hidden with.", "error"); return; }
-    try {
-      $("recoverOut").textContent = await openPayloadKeyed(state.keyedPng, password);
-      toast("Message recovered.", "success");
-    } catch (e) {
-      toast(e.message, "error");
-    }
-    return;
-  }
-  const payload = state.extractedPayload;
-  if (!payload) { toast("Nothing extracted yet — import an artifact first.", "error"); return; }
+  const mode = carrierMode();
+  const fields = cipherFields("recover");
+  if (!mode) { toast("Nothing extracted yet — import an artifact first.", "error"); return; }
+  if (mode !== "aes" && !$("allowUnverified").checked) { toast("This message is not encrypted. Tick the box to show it anyway.", "error"); return; }
+  if (state.keyedPng && !fields.aesPassword) { toast("Enter the password the PNG was hidden with.", "error"); return; }
   try {
-    $("recoverOut").textContent = await applyCipher(null, payload, cipherFields("recover"), false);
-    toast("Message recovered.", "success");
+    $("recoverOut").textContent = state.keyedPng
+      ? await openPayloadKeyed(state.keyedPng, fields.aesPassword)
+      : await applyCipher(null, state.extractedPayload, fields, false);
+    if (mode === "aes") toast("Message recovered.", "success");
+    else {
+      $("recoverWarn").className = "warn show";
+      toast("Message decoded. It was not encrypted, so anyone could have written it.", "warn");
+    }
   } catch (e) {
     toast(e.message || "Recovery failed.", "error");
   }
@@ -951,8 +953,12 @@ function syncCipherUi() {
   } else { warn.className = "warn"; }
 }
 
-function syncDecUi() {
-  syncPanelOpts(".dec-opt", "data-decfor", $("decMode").value, false);
+function syncRecoverUi() {
+  const mode = carrierMode();
+  const unverified = !!mode && mode !== "aes";
+  $("importWarn").className = "warn" + (unverified ? " show" : "");
+  $("unverifiedField").hidden = !unverified;
+  syncPanelOpts(".dec-opt", "data-decfor", unverified && !$("allowUnverified").checked ? null : mode, false);
 }
 
 function bindRange(id, key, labelId, fmt) {
@@ -1040,14 +1046,13 @@ function init() {
 
   // --- Import / decode ---
   $("recoverBtn").addEventListener("click", runRecover);
-  $("decMode").addEventListener("change", syncDecUi);
+  $("allowUnverified").addEventListener("change", syncRecoverUi);
   $("decodePaste").addEventListener("click", () => {
     const text = $("importText").value;
     if (!text) { toast("Paste some artifact text first.", "error"); return; }
     const payload = extractFromText(text);
     if (!payload) { toast("No STEGATRIX payload found in pasted text.", "error"); return; }
-    showExtracted(payload);
-    toast("Payload extracted from pasted text.", "success");
+    showExtracted(payload, "Payload extracted from pasted text.");
   });
 
   // --- Demo image ---
@@ -1082,7 +1087,7 @@ function init() {
   });
 
   syncCipherUi();
-  syncDecUi();
+  syncRecoverUi();
   bindWizard();
   bindDemo();
   goTo("home");

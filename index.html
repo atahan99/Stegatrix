@@ -302,6 +302,7 @@
             <button class="copybtn" data-copy="extractOut">Copy</button>
           </div>
           <div class="output" id="extractOut" aria-live="polite"></div>
+          <div class="warn" id="importWarn">This message is not encrypted, and nothing proves who wrote it. Anyone could have put it there or changed it.</div>
         </div>
       </section>
     </div>
@@ -311,24 +312,10 @@
       <section class="panel">
         <h2 class="panel-head">Recover the message</h2>
         <div class="body">
-          <div class="mini">Decrypt the extracted payload using the settings below (must match how it was encrypted).</div>
-          <div class="row">
-            <div class="field">
-              <label for="decMode">Decode mode</label>
-              <select id="decMode">
-                <option value="auto">Auto (AES / detect)</option>
-                <option value="base64">Base64 wrapper</option>
-                <option value="caesar">Caesar</option>
-                <option value="atbash">Atbash</option>
-                <option value="vigenere">Vigenère</option>
-                <option value="xor">XOR</option>
-                <option value="aes">AES-GCM</option>
-              </select>
-            </div>
-          </div>
+          <div class="check" id="unverifiedField" hidden><input type="checkbox" id="allowUnverified" /><label for="allowUnverified">Show this message anyway. It is not encrypted, and anyone could have written it.</label></div>
           <div class="field dec-opt" data-decfor="caesar" style="display:none"><label for="decCaesar">Caesar shift</label><input type="number" id="decCaesar" value="13" /></div>
           <div class="field dec-opt" data-decfor="vigenere xor" style="display:none"><label for="decKey">Vigenère / XOR key</label><input type="text" id="decKey" placeholder="key" /></div>
-          <div class="field dec-opt" data-decfor="auto aes" style="">
+          <div class="field dec-opt" data-decfor="aes" style="display:none">
             <label for="decPassword">AES password</label>
             <div class="pw-wrap">
               <input type="password" id="decPassword" placeholder="password" />
@@ -342,6 +329,7 @@
             <span class="out-label">Recovered plaintext</span>
             <button class="copybtn" data-copy="recoverOut">Copy</button>
           </div>
+          <div class="warn" id="recoverWarn">Not encrypted. Anyone could have written this.</div>
           <div class="output" id="recoverOut" aria-live="polite"></div>
         </div>
       </section>
