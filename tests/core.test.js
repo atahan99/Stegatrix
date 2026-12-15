@@ -2,6 +2,10 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const core = require("../core.js");
 
+const keyedFixture = require("./fixtures/keyed-png.json");
+const envelopeFixtures = require("./fixtures/envelopes.json");
+const carrierFixtures = require("./fixtures/carriers.json");
+
 const MESSAGE = "meet at dawn — 東京 </script><b>x</b> 🔐";
 const FAST = 1000; // PBKDF2 iterations for tests; the app default is 600k
 
@@ -12,6 +16,8 @@ function imageData(w, h, alpha = 255) {
   for (let i = 3; i < data.length; i += 4) data[i] = alpha;
   return { width: w, height: h, data };
 }
+
+const fixtureImage = ({ width, height, rgba }) => ({ width, height, data: new Uint8ClampedArray(Buffer.from(rgba, "base64")) });
 
 // What DOMParser hands back for a <script> element: its raw text, no entity decoding.
 function scriptText(html) {
@@ -196,4 +202,92 @@ test("keyed PNG refuses a password that doesn't match the payload", async () => 
 
 test("keyed PNG rejects payloads over capacity", async () => {
   await assert.rejects(core.embedPayloadKeyed(imageData(8, 8), await aesPayload("pw"), "pw"), /too large/);
+});
+
+// ---- Durability: files made by earlier releases. Never regenerate these fixtures to make a test pass:
+// a failure here means existing files no longer open. ----
+
+test("fixture: envelopes from every mode still decrypt", async () => {
+  assert.deepEqual(envelopeFixtures.map((f) => f.mode), ["aes", "base64", "caesar", "atbash", "vigenere", "xor"]);
+  for (const f of envelopeFixtures) assert.equal(await core.applyCipher(null, f.envelope, f.fields, false), f.message, f.mode);
+});
+
+test("fixture: marker PNG, ASCII, HTML and zero-width carriers still extract", () => {
+  const { payload, markerPng, ascii, html, zeroWidth } = carrierFixtures;
+  assert.equal(core.extractPayloadFromImageData(fixtureImage(markerPng)), payload);
+  assert.equal(core.extractAsciiBlock(ascii), payload);
+  assert.equal(core.decodeHtmlPayloadText(scriptText(html)), payload);
+  assert.equal(core.decodeZeroWidth(zeroWidth), payload);
+});
+
+test("fixture: keyed PNG still opens, even though it is over today's embedding cap", async () => {
+  const { width, height, password, message } = keyedFixture;
+  assert.ok(core.stringToUtf8Bytes(message).length + 16 > core.keyedMaxBytes(width * height));
+  assert.equal(await core.openPayloadKeyed(fixtureImage(keyedFixture), password), message);
+});
+
+test("keyed PNG: flipped bits and a truncated image fail like a wrong password", async () => {
+  const notFound = { message: "Wrong password, or this PNG has no hidden message." };
+  const { width, password } = keyedFixture;
+  const flip = (from, to) => {
+    const img = fixtureImage(keyedFixture);
+    for (let i = from; i < to; i++) if (i % 4 !== 3) img.data[i] ^= 1;
+    return img;
+  };
+  await assert.rejects(core.openPayloadKeyed(flip(0, 1), password), notFound, "salt bit");
+  // Rows 16-17 hold ciphertext bits but none of the length, so this one gets as far as the AES-GCM tag check.
+  await assert.rejects(core.openPayloadKeyed(flip(16 * width * 4, 18 * width * 4), password), notFound, "body bits");
+  await assert.rejects(core.openPayloadKeyed(flip(0, width * width * 4), password), notFound, "every bit");
+  const cut = fixtureImage(keyedFixture);
+  await assert.rejects(core.openPayloadKeyed({ width, height: 16, data: cut.data.slice(0, 16 * width * 4) }, password), notFound, "truncated");
+});
+
+test("malformed envelopes are rejected before any decoding", async () => {
+  const aes = JSON.parse(envelopeFixtures[0].envelope);
+  const fields = { ...envelopeFixtures[0].fields, caesarShift: 7, vigenereKey: "GHOST", xorKey: "k" };
+  const bad = [
+    null, 5, "text", [],
+    { ...aes, v: 1 }, { ...aes, v: "2" }, { ...aes, v: undefined }, { ...aes, mode: "rot13" },
+    { ...aes, salt: undefined }, { ...aes, iv: 12 }, { ...aes, ciphertext: null },
+    { ...aes, salt: "é" }, { ...aes, iv: "***" }, { ...aes, ciphertext: "abcde" },
+    { ...aes, iterations: "600000" }, { ...aes, iterations: 1.5 }, { ...aes, iterations: undefined },
+    { v: 1, mode: "caesar", data: "x" }, { mode: "caesar", data: "x" },
+    ...["base64", "caesar", "atbash", "vigenere", "xor"].flatMap((mode) => [{ v: 2, mode }, { v: 2, mode, data: 7 }]),
+    { v: 2, mode: "base64", data: "***" }, { v: 2, mode: "xor", data: "***" }
+  ];
+  for (const env of bad) {
+    const text = JSON.stringify(env);
+    assert.equal(core.payloadMode(text), null, text);
+    await assert.rejects(core.applyCipher(null, text, fields, false), { name: "Error", message: "Not a Stegatrix payload." }, text);
+  }
+});
+
+test("keyedMaxBytes is the smallest of 256 KiB, 10% of the slots and what fits", () => {
+  assert.equal(core.keyedMaxBytes(12e6), 256 * 1024);
+  assert.equal(core.keyedMaxBytes(64 * 48), 115);
+  assert.equal(core.keyedMaxBytes(90), 1); // (270 slots - 128 salt) / 8 - 16 header bytes
+  assert.equal(core.keyedMaxBytes(1), 0);
+});
+
+test("keyed PNG accepts a message at the cap and rejects one byte more", async () => {
+  const cap = core.keyedMaxBytes(64 * 48);
+  const embed = async (ctBytes) => {
+    const img = imageData(64, 48);
+    const text = "x".repeat(ctBytes - 16); // AES-GCM adds a 16-byte tag
+    await core.embedPayloadKeyed(img, JSON.stringify(await core.aesEncrypt(text, "pw")), "pw");
+    return (await core.openPayloadKeyed(img, "pw")) === text;
+  };
+  assert.ok(await embed(cap));
+  await assert.rejects(embed(cap + 1), /too large.* 116 bytes.* 115\./);
+});
+
+test("saltRunAgreement looks only at the salt pixels", () => {
+  const img = fixtureImage(keyedFixture); // noise
+  const a = core.saltRunAgreement(img);
+  assert.ok(a > 0.35 && a < 0.65, `noise agreement ${a}`);
+  // A flat colour whose channels have different low bits is still flat.
+  for (let i = 0; i < 43 * 4; i++) img.data[i] = [200, 101, 50, 255][i % 4];
+  assert.equal(core.saltRunAgreement(img), 1);
+  assert.equal(core.saltRunAgreement(imageData(1, 1)), 1);
+  assert.equal(core.saltRunAgreement({ width: 0, height: 0, data: new Uint8ClampedArray(0) }), 1);
 });
