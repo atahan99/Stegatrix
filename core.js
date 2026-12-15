@@ -1,3 +1,4 @@
+// @ts-check
 /* Stegatrix core: pure cipher + stego functions, shared by index.html and the Node tests.
    Classic script (not an ES module) so index.html still works from file://. */
 (function (root) {
@@ -15,9 +16,13 @@ const ZW_ZERO = "\u200B";
 const ZW_ONE = "\u200C";
 const PBKDF2_ITERATIONS = 600000;
 const PBKDF2_MAX = 2000000; // bounds iterations read from imported payloads
+const KEYED_MAX_BYTES = 256 * 1024; // keyed embedding allocates ~560 bytes per payload byte, all at once
 const ENVELOPE_VERSION = 2;
 const MODES = ["aes", "base64", "caesar", "atbash", "vigenere", "xor"];
 
+/**
+ * @param {string} str
+ */
 const stringToUtf8Bytes = (str) => enc.encode(str);
 const utf8BytesToString = (bytes) => utf8Dec.decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
 
@@ -65,6 +70,10 @@ function bytesBEToUint32(b, off) {
   return ((b[off] << 24) | (b[off + 1] << 16) | (b[off + 2] << 8) | b[off + 3]) >>> 0;
 }
 
+/**
+ * @param {unknown} s
+ * @returns {string}
+ */
 function escapeHtml(s) {
   return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -129,6 +138,9 @@ function xorCipherFromBase64(b64, key) {
   return utf8BytesToString(out);
 }
 
+/**
+ * @returns {boolean}
+ */
 function hasWebCrypto() { return !!(globalThis.crypto && globalThis.crypto.subtle); }
 
 async function deriveKeyBits(password, salt, iterations) {
@@ -145,6 +157,11 @@ function aesEnvelope(iterations, salt, iv, ciphertext) {
   };
 }
 
+/**
+ * @param {string} plaintext
+ * @param {string} password
+ * @param {number} [iterations]
+ */
 async function aesEncrypt(plaintext, password, iterations = PBKDF2_ITERATIONS) {
   if (!hasWebCrypto()) throw new Error("This browser does not support the Web Crypto API.");
   const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -154,6 +171,11 @@ async function aesEncrypt(plaintext, password, iterations = PBKDF2_ITERATIONS) {
   return aesEnvelope(iterations, salt, iv, new Uint8Array(cipherBuf));
 }
 
+/**
+ * @param {string | ReturnType<typeof aesEnvelope>} payload envelope JSON or the parsed envelope
+ * @param {string} password
+ * @returns {Promise<string>}
+ */
 async function aesDecrypt(payload, password) {
   if (!hasWebCrypto()) throw new Error("This browser does not support the Web Crypto API.");
   const p = typeof payload === "string" ? parseEnvelope(payload) : payload;
@@ -176,13 +198,23 @@ async function aesDecrypt(payload, password) {
   return utf8BytesToString(new Uint8Array(plainBuf));
 }
 
+const isBase64 = (v) => { try { return typeof v === "string" && (atob(v), true); } catch (e) { return false; } };
+
 // Every payload is a JSON envelope naming its mode, so Recover can tell how it was made. Returns null for anything else.
 function parseEnvelope(text) {
   let p;
   try { p = JSON.parse(text); } catch (e) { return null; }
-  if (!p || typeof p !== "object") return null;
-  return MODES.includes(p.mode) ? p : null;
+  if (!p || p.v !== ENVELOPE_VERSION || !MODES.includes(p.mode)) return null;
+  let ok;
+  if (p.mode === "aes") ok = isBase64(p.salt) && isBase64(p.iv) && isBase64(p.ciphertext) && Number.isInteger(p.iterations);
+  else if (p.mode === "base64" || p.mode === "xor") ok = isBase64(p.data);
+  else ok = typeof p.data === "string";
+  return ok ? p : null;
 }
+/**
+ * @param {string} text
+ * @returns {string | null}
+ */
 const payloadMode = (text) => { const env = parseEnvelope(text); return env ? env.mode : null; };
 
 function puzzleCipher(mode, text, fields, encrypt) {
@@ -195,12 +227,19 @@ function puzzleCipher(mode, text, fields, encrypt) {
 }
 
 // Encrypting always returns an envelope. Decrypting reads the mode from the envelope, so `mode` is ignored there.
+/**
+ * @param {string | null} mode
+ * @param {string} text
+ * @param {{ aesPassword?: string, caesarShift?: number, vigenereKey?: string, xorKey?: string }} fields
+ * @param {boolean} encrypt
+ * @returns {Promise<string>}
+ */
 async function applyCipher(mode, text, fields, encrypt) {
   if (!encrypt) {
     const env = parseEnvelope(text);
     if (!env) throw new Error("Not a Stegatrix payload.");
     mode = env.mode;
-    if (mode !== "aes") text = String(env.data);
+    if (mode !== "aes") text = env.data;
   }
   if (mode === "aes") {
     if (!fields.aesPassword) throw new Error("Missing password for AES-GCM.");
@@ -212,10 +251,19 @@ async function applyCipher(mode, text, fields, encrypt) {
   return encrypt ? JSON.stringify({ v: ENVELOPE_VERSION, mode, data: out }) : out;
 }
 
+/**
+ * @param {string} asciiText
+ * @param {string} payload
+ * @returns {string}
+ */
 function buildAsciiBlock(asciiText, payload) {
   const b64 = textToBase64(payload); // wrap so JSON/newlines survive cleanly
   return `${asciiText}\n\n${ASCII_BEGIN}\n${b64}\n${ASCII_END}\n`;
 }
+/**
+ * @param {string} text
+ * @returns {string | null}
+ */
 function extractAsciiBlock(text) {
   const bi = text.indexOf(ASCII_BEGIN);
   const ei = text.indexOf(ASCII_END);
@@ -225,6 +273,12 @@ function extractAsciiBlock(text) {
 }
 
 // Marker PNG (non-AES payloads): magic + len(BE) + UTF-8 payload in R/G/B LSBs, in pixel order. Anyone can read it.
+/**
+ * @template {{ data: Uint8ClampedArray }} T
+ * @param {T} imageData changed in place
+ * @param {string} payloadString
+ * @returns {T}
+ */
 function embedPayloadInImageData(imageData, payloadString) {
   const payloadBytes = stringToUtf8Bytes(payloadString);
   const magic = stringToUtf8Bytes(PNG_MAGIC);
@@ -251,22 +305,18 @@ function embedPayloadInImageData(imageData, payloadString) {
   return imageData;
 }
 
+/**
+ * @param {{ data: Uint8ClampedArray }} imageData
+ * @returns {string}
+ */
 function extractPayloadFromImageData(imageData) {
   const data = imageData.data;
-  const totalChannels = (data.length / 4) * 3;
-  // read helper: read N bytes worth of bits starting at channel position
-  function readBits(numBits, startBit) {
+  const totalChannels = slotCount(imageData);
+  const readBits = (numBits, startBit) => {
     const bits = new Uint8Array(numBits);
-    let bit = 0, produced = 0;
-    for (let i = 0; i < data.length && produced < startBit + numBits; i += 4) {
-      for (let ch = 0; ch < 3; ch++) {
-        if (produced >= startBit && bit < numBits) bits[bit++] = data[i + ch] & 1;
-        produced++;
-        if (produced >= startBit + numBits) break;
-      }
-    }
+    for (let i = 0; i < numBits; i++) bits[i] = data[slotIndex(startBit + i)] & 1;
     return bits;
-  }
+  };
   const magicLen = PNG_MAGIC.length; // 7 bytes
   const headerBits = (magicLen + 4) * 8;
   if (headerBits > totalChannels) throw new Error("No STEGATRIX payload found in this PNG.");
@@ -343,6 +393,24 @@ function pickSlots(stream, n, count) {
 
 const maskLength = (len, stream) => uint32ToBytesBE(len).map((b, k) => b ^ stream[k]);
 
+// Largest ciphertext the keyed layout accepts: at most 10% of the slots, so the changes stay sparse, and never past what fits.
+// Only embedding enforces it, files made before the cap must still open.
+/**
+ * @param {number} pixels
+ * @returns {number}
+ */
+function keyedMaxBytes(pixels) {
+  const slots = pixels * 3;
+  return Math.max(0, Math.min(KEYED_MAX_BYTES, Math.floor(slots / 80), Math.floor((slots - SALT_SLOTS) / 8) - 16));
+}
+
+/**
+ * @template {{ data: Uint8ClampedArray }} T
+ * @param {T} imageData changed in place
+ * @param {string} payload AES envelope JSON
+ * @param {string} password
+ * @returns {Promise<T>}
+ */
 async function embedPayloadKeyed(imageData, payload, password) {
   const env = parseEnvelope(payload);
   if (!env || env.mode !== "aes") throw new Error("Keyed PNG hiding needs an AES-GCM payload.");
@@ -351,7 +419,8 @@ async function embedPayloadKeyed(imageData, payload, password) {
   if (salt.length !== 16 || iv.length !== 12) throw new Error("Not a valid AES-GCM payload.");
   const n = slotCount(imageData);
   const bodyBits = (4 + 12 + ct.length) * 8;
-  if (SALT_SLOTS + bodyBits > n) throw new Error("Payload too large for image capacity.");
+  const max = keyedMaxBytes(n / 3);
+  if (ct.length > max) throw new Error(`Payload too large for this image: the encrypted message is ${ct.length} bytes, the limit is ${max}.`);
 
   const keyBits = await deriveKeyBits(password, salt, PBKDF2_ITERATIONS);
   // The pixel order comes from the password, so a mismatched one would hide a message nobody can find.
@@ -369,6 +438,11 @@ async function embedPayloadKeyed(imageData, payload, password) {
 }
 
 // Finds, decrypts and returns the message. Wrong password and "nothing here" fail identically by design.
+/**
+ * @param {{ data: Uint8ClampedArray }} imageData
+ * @param {string} password
+ * @returns {Promise<string>}
+ */
 async function openPayloadKeyed(imageData, password) {
   const data = imageData.data;
   const n = slotCount(imageData);
@@ -394,6 +468,10 @@ async function openPayloadKeyed(imageData, password) {
 }
 
 // Bytes the PNG carrier needs: keyed layout for AES envelopes, marker layout for everything else.
+/**
+ * @param {string} payload
+ * @returns {number}
+ */
 function pngBytesNeeded(payload) {
   const env = parseEnvelope(payload);
   if (env && env.mode === "aes") return SALT_SLOTS / 8 + 4 + 12 + base64ToBytes(env.ciphertext).length;
@@ -402,6 +480,10 @@ function pngBytesNeeded(payload) {
 
 // Share of horizontally adjacent R/G/B values whose low bits agree. Photos with sensor noise sit near 0.5;
 // flat or gradient images sit near 1, and there the ±1 changes stand out in the LSB plane.
+/**
+ * @param {{ data: Uint8ClampedArray, width: number }} imageData
+ * @returns {number} 0 to 1
+ */
 function lsbAgreement(imageData) {
   const { data, width } = imageData;
   let same = 0, total = 0;
@@ -412,7 +494,21 @@ function lsbAgreement(imageData) {
   return total ? same / total : 1;
 }
 
-// ----- (c) Self-contained HTML artifact -----
+// lsbAgreement of just the pixels that carry the salt. Those never move, so a flat top-left corner gives them away.
+/**
+ * @param {{ data: Uint8ClampedArray, width: number }} imageData
+ * @returns {number} 0 to 1
+ */
+function saltRunAgreement({ data, width }) {
+  return lsbAgreement({ data: data.subarray(0, Math.ceil(SALT_SLOTS / 3) * 4), width });
+}
+
+// ----- Self-contained HTML artifact -----
+/**
+ * @param {string} asciiText
+ * @param {string} payload
+ * @returns {string}
+ */
 function buildHtmlArtifact(asciiText, payload) {
   const asciiEsc = escapeHtml(asciiText || "(no ASCII generated)");
   // Script content is raw text (no entity decoding), so store a JSON string with every "<" escaped so the payload can't close the tag.
@@ -437,11 +533,19 @@ pre{white-space:pre;font-size:8px;line-height:1;text-shadow:0 0 4px #00f5ff;over
 </body></html>`;
 }
 // Inverse of the payload encoding above: the raw text content of that script tag back to the payload, or null.
+/**
+ * @param {string} text
+ * @returns {string | null}
+ */
 function decodeHtmlPayloadText(text) {
   try { const v = JSON.parse(text.trim()); return typeof v === "string" ? v : null; } catch (e) { return null; }
 }
 
-// ----- (d) Zero-width text stego (experimental) -----
+// ----- Zero-width text stego (experimental) -----
+/**
+ * @param {string} payload
+ * @returns {string}
+ */
 function encodeZeroWidth(payload) {
   const bytes = stringToUtf8Bytes(payload);
   const bits = bytesToBits(bytes);
@@ -449,6 +553,10 @@ function encodeZeroWidth(payload) {
   for (let i = 0; i < bits.length; i++) zw += bits[i] ? ZW_ONE : ZW_ZERO;
   return zw;
 }
+/**
+ * @param {string} text
+ * @returns {string | null}
+ */
 function decodeZeroWidth(text) {
   const mi = text.indexOf(ZW_MAGIC);
   if (mi === -1) return null;
@@ -476,8 +584,10 @@ const api = {
   payloadMode,
   embedPayloadKeyed,
   openPayloadKeyed,
+  keyedMaxBytes,
   pngBytesNeeded,
   lsbAgreement,
+  saltRunAgreement,
   buildAsciiBlock,
   extractAsciiBlock,
   embedPayloadInImageData,
