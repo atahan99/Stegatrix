@@ -26,16 +26,16 @@
   <header class="app">
     <button type="button" class="wordmark" id="homeTitle" aria-label="Stegatrix home">STEGATRIX</button>
     <p class="tagline">Encrypted messages hidden in images. Runs entirely in your browser; nothing is uploaded.</p>
-    <nav class="workflow" id="workflow" aria-label="Steps"></nav>
+    <nav class="workflow" id="workflow" aria-label="Steps" hidden></nav>
   </header>
 
-  <div class="stage">
+  <main class="stage">
 
     <!-- HOME: live demo -->
-    <div class="screen active" data-screen="home">
+    <div class="screen" data-screen="home">
       <section class="hero" aria-labelledby="heroTitle">
         <div class="hero-copy">
-          <h1 id="heroTitle">There's an encrypted message in this picture.</h1>
+          <h1 id="heroTitle" tabindex="-1">There's an encrypted message in this picture.</h1>
           <p>Stegatrix hid it in your browser a moment ago. Switch views to see where, then reveal it.</p>
         </div>
 
@@ -74,7 +74,7 @@
     <!-- CREATE 1: Image & ASCII -->
     <div class="screen" data-screen="image" hidden>
       <section class="panel">
-        <h2 class="panel-head">Image &amp; ASCII</h2>
+        <h1 class="panel-head" tabindex="-1">Pick an image</h1>
         <div class="body">
           <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload image: click or drag and drop">
             <div>Drag &amp; drop an image here, or <strong>click to browse</strong></div>
@@ -84,16 +84,25 @@
           <div class="btns">
             <button class="btn" id="demoImage">Load demo image</button>
           </div>
-          <img id="previewImg" class="preview-img" alt="Original image preview" style="display:none" />
+          <div id="ownViewer" hidden>
+            <div class="viewer own"><canvas id="ownCanvas" role="img" aria-label="Your image"></canvas></div>
+            <div class="view-switch" role="radiogroup" aria-label="View">
+              <label><input type="radio" name="ownView" value="image" checked /><span>Image</span></label>
+              <label><input type="radio" name="ownView" value="lsb" /><span>LSB plane</span></label>
+            </div>
+            <p class="view-caption" id="ownCaption"></p>
+          </div>
 
+          <h2 class="sub-head">ASCII art</h2>
+          <p class="hint">The text and HTML page carriers show your image as ASCII art.</p>
           <div class="ascii-shell" id="asciiShell">
             <div class="ascii-empty" id="asciiEmpty">Pick an image to see it as ASCII art.</div>
-            <pre class="ascii" id="asciiOut" aria-live="polite"></pre>
+            <pre class="ascii" id="asciiOut"></pre>
           </div>
           <div class="btns">
-            <button class="btn" id="copyAscii">Copy ASCII</button>
-            <button class="btn" id="downloadAscii">Download .txt</button>
-            <button class="btn" id="exportAsciiPng">Export as PNG</button>
+            <button class="btn" id="copyAscii" disabled>Copy ASCII</button>
+            <button class="btn" id="downloadAscii" disabled>Download .txt</button>
+            <button class="btn" id="exportAsciiPng" disabled>Export as PNG</button>
           </div>
 
           <details class="tune-details">
@@ -136,7 +145,7 @@
                   </select>
                 </div>
               </div>
-              <div class="field" id="customCharsetField" style="display:none">
+              <div class="field" id="customCharsetField" hidden>
                 <label for="customCharset">Custom characters, dark to light</label>
                 <input type="text" id="customCharset" value="@#=-. " placeholder="e.g. @#=-. " />
               </div>
@@ -160,7 +169,7 @@
     <!-- CREATE 2: Encrypt -->
     <div class="screen" data-screen="cipher" hidden>
       <section class="panel">
-        <h2 class="panel-head">Encrypt</h2>
+        <h1 class="panel-head" tabindex="-1">Encrypt</h1>
         <div class="body">
           <label for="secret">Secret message</label>
           <textarea id="secret" placeholder="Type the message to encrypt / encode…"></textarea>
@@ -180,49 +189,43 @@
             </div>
           </div>
 
-          <div class="field cipher-opt" data-for="caesar" style="display:none">
+          <div class="field cipher-opt" data-for="caesar" hidden>
             <label for="caesarShift">Caesar shift</label>
             <input type="number" id="caesarShift" value="13" min="-25" max="25" step="1" />
           </div>
-          <div class="field cipher-opt" data-for="vigenere" style="display:none">
+          <div class="field cipher-opt" data-for="vigenere" hidden>
             <label for="vigenereKey">Vigenère key (letters)</label>
             <input type="text" id="vigenereKey" placeholder="e.g. GHOST" />
           </div>
-          <div class="field cipher-opt" data-for="xor" style="display:none">
+          <div class="field cipher-opt" data-for="xor" hidden>
             <label for="xorKey">XOR key</label>
             <input type="text" id="xorKey" placeholder="any characters" />
           </div>
-          <div class="cipher-opt" data-for="aes" style="display:none">
+          <div class="cipher-opt" data-for="aes" hidden>
             <div class="row">
               <div class="field">
                 <label for="aesPassword">Password</label>
                 <div class="pw-wrap">
-                  <input type="password" id="aesPassword" placeholder="strong passphrase" />
-                  <button type="button" class="pw-toggle" data-target="aesPassword" aria-label="Show or hide password">show</button>
+                  <input type="password" id="aesPassword" placeholder="strong passphrase" autocomplete="new-password" />
+                  <button type="button" class="pw-toggle" data-target="aesPassword" aria-label="Show password" aria-pressed="false">Show</button>
                 </div>
               </div>
             </div>
           </div>
 
-          <div class="warn" id="cipherWarn">Puzzle cipher only; not secure.</div>
+          <div class="warn" id="cipherWarn" hidden>Puzzle cipher only; not secure.</div>
 
           <div class="btns">
             <button class="btn primary" id="encryptBtn">Encrypt</button>
-            <button class="btn ghost" id="decryptBtn">Decrypt</button>
             <button class="btn ghost" id="clearCipher">Clear</button>
           </div>
 
           <div class="output-head">
             <span class="out-label">Encrypted payload</span>
-            <button class="copybtn" data-copy="payloadOut">Copy</button>
+            <button class="copybtn" data-copy="payloadOut" id="copyPayload" aria-label="Copy encrypted payload">Copy</button>
           </div>
-          <div class="output" id="payloadOut" aria-live="polite"></div>
+          <div class="output" id="payloadOut"></div>
           <div class="payload-meta" id="payloadMeta"></div>
-          <div class="output-head">
-            <span class="out-label">Decrypted result</span>
-            <button class="copybtn" data-copy="plainOut">Copy</button>
-          </div>
-          <div class="output" id="plainOut" aria-live="polite"></div>
         </div>
       </section>
     </div>
@@ -230,35 +233,45 @@
     <!-- CREATE 3: Hide & finish -->
     <div class="screen" data-screen="stego" hidden>
       <section class="panel">
-        <h2 class="panel-head">Hide &amp; finish</h2>
+        <h1 class="panel-head" tabindex="-1">Hide &amp; finish</h1>
         <div class="body">
-          <label for="stegoMode">Hide mode</label>
+          <label for="stegoMode">Carrier</label>
           <select id="stegoMode">
+            <option value="png" selected>PNG (hidden in image)</option>
             <option value="ascii">ASCII text block (visible payload)</option>
-            <option value="png">PNG (hidden in image)</option>
             <option value="html">HTML page (self-contained)</option>
             <option value="zw">Zero-width text (experimental)</option>
           </select>
 
-          <div class="capacity" id="capacityBox" style="display:none"></div>
-          <div class="warn" id="stegoWarn"></div>
+          <div class="capacity" id="capacityBox" hidden></div>
+          <div class="warn" id="stegoWarn" hidden></div>
 
-          <div class="field" id="zwCoverField" style="display:none">
+          <div class="field" id="zwCoverField" hidden>
             <label for="zwCover">Cover text (zero-width chars hide inside this)</label>
             <input type="text" id="zwCover" value="hello there" placeholder="visible carrier text" />
           </div>
 
           <div class="btns">
-            <button class="btn primary" id="hideBtn">Hide payload</button>
+            <button class="btn primary" id="hideBtn">Download PNG</button>
           </div>
-          <div class="hint">Hides the payload from the Encrypt step.</div>
+          <div class="hint">Hides the encrypted message from step 2 in the carrier you picked.</div>
 
           <div class="output-head">
             <span class="out-label">Stego output</span>
-            <button class="copybtn" data-copy="stegoOut" id="copyStego">Copy</button>
-            <button class="copybtn" id="saveStegoTxt">Save .txt</button>
+            <button class="copybtn" data-copy="stegoOut" id="copyStego" aria-label="Copy carrier text" hidden>Copy</button>
+            <button class="copybtn" id="saveStegoTxt" aria-label="Save carrier text as .txt" hidden>Save .txt</button>
           </div>
-          <div class="output" id="stegoOut" aria-live="polite"></div>
+          <div class="output" id="stegoOut"></div>
+
+          <div id="stegoViewer" hidden>
+            <div class="viewer own"><canvas id="stegoCanvas" role="img" aria-label="The PNG you downloaded"></canvas></div>
+            <div class="view-switch" role="radiogroup" aria-label="View">
+              <label><input type="radio" name="stegoView" value="image" checked /><span>Image</span></label>
+              <label><input type="radio" name="stegoView" value="lsb" /><span>LSB plane</span></label>
+              <label><input type="radio" name="stegoView" value="changes" /><span>Changes</span></label>
+            </div>
+            <p class="view-caption" id="stegoCaption"></p>
+          </div>
 
           <div id="finishStrip" class="finish-strip" hidden>
             <div class="hint" id="finishHint">Artifact ready.</div>
@@ -283,7 +296,7 @@
     <!-- RECOVER: Import -->
     <div class="screen" data-screen="import" hidden>
       <section class="panel">
-        <h2 class="panel-head">Import</h2>
+        <h1 class="panel-head" tabindex="-1">Import</h1>
         <div class="body">
           <div class="dropzone" id="importDrop" tabindex="0" role="button" aria-label="Import artifact: click or drag and drop">
             <div>Drop a <strong>PNG / TXT / HTML</strong> artifact, or <strong>click to browse</strong></div>
@@ -298,10 +311,10 @@
           </div>
           <div class="output-head">
             <span class="out-label">Extracted payload</span>
-            <button class="copybtn" data-copy="extractOut">Copy</button>
+            <button class="copybtn" data-copy="extractOut" id="copyExtract" aria-label="Copy extracted payload">Copy</button>
           </div>
-          <div class="output" id="extractOut" aria-live="polite"></div>
-          <div class="warn" id="importWarn">This message is not encrypted, and nothing proves who wrote it. Anyone could have put it there or changed it.</div>
+          <div class="output" id="extractOut"></div>
+          <div class="warn" id="importWarn" hidden>This message is not encrypted, and nothing proves who wrote it. Anyone could have put it there or changed it.</div>
         </div>
       </section>
     </div>
@@ -309,16 +322,16 @@
     <!-- RECOVER: Decrypt -->
     <div class="screen" data-screen="recover" hidden>
       <section class="panel">
-        <h2 class="panel-head">Recover the message</h2>
+        <h1 class="panel-head" tabindex="-1">Recover the message</h1>
         <div class="body">
           <div class="check" id="unverifiedField" hidden><input type="checkbox" id="allowUnverified" /><label for="allowUnverified">Show this message anyway. It is not encrypted, and anyone could have written it.</label></div>
-          <div class="field dec-opt" data-decfor="caesar" style="display:none"><label for="decCaesar">Caesar shift</label><input type="number" id="decCaesar" value="13" /></div>
-          <div class="field dec-opt" data-decfor="vigenere xor" style="display:none"><label for="decKey">Vigenère / XOR key</label><input type="text" id="decKey" placeholder="key" /></div>
-          <div class="field dec-opt" data-decfor="aes" style="display:none">
+          <div class="field dec-opt" data-decfor="caesar" hidden><label for="decCaesar">Caesar shift</label><input type="number" id="decCaesar" value="13" /></div>
+          <div class="field dec-opt" data-decfor="vigenere xor" hidden><label for="decKey">Vigenère / XOR key</label><input type="text" id="decKey" placeholder="key" /></div>
+          <div class="field dec-opt" data-decfor="aes" hidden>
             <label for="decPassword">AES password</label>
             <div class="pw-wrap">
-              <input type="password" id="decPassword" placeholder="password" />
-              <button type="button" class="pw-toggle" data-target="decPassword" aria-label="Show or hide password">show</button>
+              <input type="password" id="decPassword" placeholder="password" autocomplete="off" />
+              <button type="button" class="pw-toggle" data-target="decPassword" aria-label="Show password" aria-pressed="false">Show</button>
             </div>
           </div>
           <div class="btns">
@@ -326,9 +339,9 @@
           </div>
           <div class="output-head">
             <span class="out-label">Recovered plaintext</span>
-            <button class="copybtn" data-copy="recoverOut">Copy</button>
+            <button class="copybtn" data-copy="recoverOut" id="copyRecover" aria-label="Copy recovered message">Copy</button>
           </div>
-          <div class="warn" id="recoverWarn">Not encrypted. Anyone could have written this.</div>
+          <div class="warn" id="recoverWarn" hidden>Not encrypted. Anyone could have written this.</div>
           <div class="output" id="recoverOut" aria-live="polite"></div>
         </div>
       </section>
@@ -337,12 +350,13 @@
     <div class="flow-nav" id="flowNav" hidden>
       <button type="button" class="btn ghost" id="btnBack">Back</button>
       <div class="nav-right">
-        <button type="button" class="btn primary" id="btnNext">Next</button>
+        <span class="hint" id="nextWhy" hidden></span>
+        <button type="button" class="btn primary" id="btnNext" aria-describedby="nextWhy">Next</button>
         <button type="button" class="btn" id="btnRestart" hidden>Start over</button>
       </div>
     </div>
 
-  </div>
+  </main>
 
   <!-- About / Limits (footer) -->
   <details class="panel footer-about">
@@ -368,7 +382,7 @@
 
 </div>
 
-<div id="toasts" aria-live="polite"></div>
+<div id="toasts"><div id="toastLog" role="status"></div><div id="toastAlert" role="alert"></div></div>
 
 <script src="core.js"></script>
 <script src="app.js"></script>
