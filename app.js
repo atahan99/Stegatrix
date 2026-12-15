@@ -5,7 +5,7 @@
 /* --- Utilities --- */
 const $ = (id) => document.getElementById(id);
 const {
-  HTML_PAYLOAD_ID, stringToUtf8Bytes, escapeHtml, hasWebCrypto, applyCipher, payloadMode, embedPayloadKeyed, openPayloadKeyed, pngBytesNeeded, lsbAgreement, buildAsciiBlock, extractAsciiBlock, embedPayloadInImageData, extractPayloadFromImageData, buildHtmlArtifact, decodeHtmlPayloadText, encodeZeroWidth, decodeZeroWidth
+  HTML_PAYLOAD_ID, stringToUtf8Bytes, escapeHtml, hasWebCrypto, applyCipher, payloadMode, embedPayloadKeyed, openPayloadKeyed, keyedMaxBytes, pngBytesNeeded, lsbAgreement, saltRunAgreement, buildAsciiBlock, extractAsciiBlock, embedPayloadInImageData, extractPayloadFromImageData, buildHtmlArtifact, decodeHtmlPayloadText, encodeZeroWidth, decodeZeroWidth
 } = StegatrixCore;
 
 function timestamp() {
@@ -19,23 +19,26 @@ function debounce(fn, ms) {
   return function (...args) { clearTimeout(t); t = setTimeout(() => fn.apply(this, args), ms); };
 }
 
-function getPayload() {
-  return state.encryptedPayload || $("payloadOut").textContent;
+async function copyText(text, opts) {
+  if (!text) { toast("Nothing to copy yet.", "error"); return; }
+  try { await navigator.clipboard.writeText(text); } // clipboard is undefined outside secure contexts
+  catch (e) { toast("Copy failed.", "error"); return; }
+  if (opts.btn) {
+    const label = opts.btn.dataset.label ||= opts.btn.textContent; // a second click would otherwise read "Copied!"
+    opts.btn.textContent = "Copied!";
+    setTimeout(() => (opts.btn.textContent = label), 1200);
+  } else toast(opts.ok, "success");
 }
 
-function copyText(text, opts) {
-  opts = opts || {};
-  if (!text) { toast(opts.empty || "Nothing to copy yet.", "error"); return Promise.reject(); }
-  return navigator.clipboard.writeText(text).then(
-    () => {
-      if (opts.btn) {
-        const o = opts.btn.textContent;
-        opts.btn.textContent = "Copied!";
-        setTimeout(() => (opts.btn.textContent = o), 1200);
-      } else if (opts.ok) toast(opts.ok, "success");
-    },
-    () => toast("Copy failed.", "error")
-  );
+// Disables the button and shows `label` on it until `work` settles. Errors become a toast.
+async function withBusy(btn, label, work) {
+  const text = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = label;
+  await new Promise((r) => setTimeout(r, 50)); // lets the label paint before heavy synchronous work blocks the page
+  try { await work(); }
+  catch (e) { toast(e.message || "Something went wrong.", "error"); }
+  finally { btn.textContent = text; btn.disabled = false; }
 }
 
 function wireDropzone(zone, input, onFile) {
@@ -58,6 +61,8 @@ function syncPanelOpts(selector, attr, activeMode, exact) {
 /* --- State --- */
 const state = {
   imageEl: null,
+  coverFile: null, // source File of the loaded image; null for the demo image
+  cornerAgreement: 0, // saltRunAgreement of the loaded image
   coverAgreement: 0, // lsbAgreement of the loaded image; near 1 means too smooth to hide in unnoticed
   asciiText: "",
   asciiRows: null,
@@ -79,6 +84,32 @@ const state = {
     stegoMode: "ascii"
   }
 };
+
+let rev = 0; // bumped whenever inputs or carriers change, so slow work can tell its result is stale
+
+function dropStego() {
+  rev++;
+  state.stegoReady = false;
+  $("stegoOut").textContent = "";
+  refreshWizard();
+}
+
+function dropPayload() {
+  state.encryptedPayload = "";
+  $("payloadOut").textContent = "";
+  $("plainOut").textContent = "";
+  updatePayloadMeta();
+  updateCapacity();
+  dropStego();
+}
+
+// The cover image stays loaded; everything secret goes.
+function resetSession() {
+  ["secret", "caesarShift", "vigenereKey", "xorKey", "aesPassword", "importText", "decCaesar", "decKey", "decPassword"]
+    .forEach((id) => { $(id).value = $(id).defaultValue; });
+  dropPayload();
+  setCarrier("", null, "");
+}
 
 /* --- Wizard (Create / Recover stepped flow) --- */
 const PATHS = {
@@ -174,30 +205,24 @@ function refreshWizard() {
     btnNext.title = unlocked ? "" : "Complete this step’s action first";
   }
 
-  const finish = $("finishStrip");
-  if (finish) {
-    const showFinish = wizard.screen === "stego" && state.stegoReady;
-    finish.hidden = !showFinish;
-    if (showFinish) {
-      const hint = $("finishHint");
-      if (hint) {
-        const mode = state.settings.stegoMode;
-        hint.textContent = mode === "png" || mode === "html"
-          ? "Artifact downloaded. You can recover it anytime, or export extras below."
-          : "Artifact ready below. Copy or save it, then recover anytime.";
-      }
-    }
+  const showFinish = wizard.screen === "stego" && state.stegoReady;
+  $("finishStrip").hidden = !showFinish;
+  if (showFinish) {
+    const mode = state.settings.stegoMode;
+    $("finishHint").textContent = mode === "png" || mode === "html"
+      ? "Artifact downloaded. You can recover it anytime, or export extras below."
+      : "Artifact ready below. Copy or save it, then recover anytime.";
   }
 }
 
 function startPath(path) {
+  resetSession();
   wizard.path = path;
-  state.stegoReady = false;
   goTo(PATHS[path][0].id);
 }
 
 function goHome() {
-  state.stegoReady = false;
+  resetSession();
   goTo("home");
 }
 
@@ -208,7 +233,7 @@ function bindWizard() {
   $("btnBack").addEventListener("click", () => {
     if (wizard.screen === "home") return;
     const idx = stepIndex(wizard.screen);
-    if (idx <= 0) goTo("home");
+    if (idx <= 0) goHome();
     else goTo(pathSteps()[idx - 1].id);
   });
   $("btnNext").addEventListener("click", () => {
@@ -223,8 +248,7 @@ function bindWizard() {
   });
   $("btnRestart").addEventListener("click", goHome);
   $("gotoDecode").addEventListener("click", () => startPath("recover"));
-  const title = $("homeTitle");
-  title.addEventListener("click", goHome);
+  $("homeTitle").addEventListener("click", goHome);
 }
 
 const CHARSETS = {
@@ -272,26 +296,40 @@ function tooBig(img) {
   return true;
 }
 
-// Sample a native-resolution crop from the middle: scaling would blur away the low bits being measured.
-function measureCover(img) {
-  const w = Math.min(512, img.naturalWidth), h = Math.min(512, img.naturalHeight);
-  const c = document.createElement("canvas");
-  c.width = w; c.height = h;
-  const ctx = c.getContext("2d");
-  ctx.drawImage(img, (img.naturalWidth - w) >> 1, (img.naturalHeight - h) >> 1, w, h, 0, 0, w, h);
-  try { return lsbAgreement(ctx.getImageData(0, 0, w, h)); } catch (e) { return 0; }
+// Native-size crop, flattened onto white: canvas stores premultiplied alpha, which would erase bits in transparent pixels.
+function flattenCrop(img, x, y, w, h) {
+  const cvs = document.createElement("canvas");
+  cvs.width = w; cvs.height = h;
+  const c = cvs.getContext("2d");
+  c.fillStyle = "#fff";
+  c.fillRect(0, 0, w, h);
+  c.drawImage(img, -x, -y, img.naturalWidth, img.naturalHeight);
+  return cvs;
 }
 
-function showImagePreview(img, msg) {
+// Crops, not a scaled copy: scaling would blur away the low bits being measured.
+function measureCover(img) {
+  const W = img.naturalWidth, H = img.naturalHeight;
+  const w = Math.min(512, W), h = Math.min(512, H);
+  const rows = Math.min(43, H); // the salt fills the first 43 pixels, which is 43 rows at worst
+  const read = (x, y, cw, ch) => flattenCrop(img, x, y, cw, ch).getContext("2d").getImageData(0, 0, cw, ch);
+  try {
+    state.coverAgreement = lsbAgreement(read((W - w) >> 1, (H - h) >> 1, w, h));
+    state.cornerAgreement = saltRunAgreement(read(0, 0, W, rows));
+  } catch (e) { state.coverAgreement = state.cornerAgreement = 0; }
+}
+
+function showImagePreview(img, msg, file) {
   if (tooBig(img)) return;
   state.imageEl = img;
-  state.coverAgreement = measureCover(img);
+  state.coverFile = file;
+  measureCover(img);
   const p = $("previewImg");
   p.src = img.src;
   p.style.display = "block";
   renderAscii();
   updateCapacity();
-  refreshWizard();
+  dropStego();
   toast(msg, "success");
 }
 
@@ -305,7 +343,7 @@ function loadImageFile(file) {
   img.onload = () => {
     if (tooBig(img)) { URL.revokeObjectURL(url); return; }
     $("previewImg").addEventListener("load", () => URL.revokeObjectURL(url), { once: true }); // preview reuses this URL
-    showImagePreview(img, "Image loaded — forging ASCII.");
+    showImagePreview(img, "Image loaded — forging ASCII.", file);
   };
   img.onerror = () => { URL.revokeObjectURL(url); toast("Could not load that image.", "error"); };
   img.src = url;
@@ -350,7 +388,7 @@ function drawDemoCanvas() {
 function generateDemoImage() {
   const cvs = drawDemoCanvas();
   const img = new Image();
-  img.onload = () => showImagePreview(img, "Demo image loaded.");
+  img.onload = () => showImagePreview(img, "Demo image loaded.", null);
   img.src = cvs.toDataURL("image/png");
 }
 
@@ -381,7 +419,7 @@ function buildAscii() {
     return null;
   }
 
-  const chars = activeCharset();
+  const chars = Array.from(activeCharset()); // by code point, so emoji stay whole
   const nChars = chars.length;
   const cf = contrastFactor(s.contrast);
   const bright = s.brightness;
@@ -437,7 +475,7 @@ function renderAscii() {
     // Build one HTML string (assigned once) with a span per char run.
     let html = "";
     for (let y = 0; y < built.lines.length; y++) {
-      const line = built.lines[y];
+      const line = Array.from(built.lines[y]);
       const colors = built.colorLines[y];
       for (let x = 0; x < line.length; x++) {
         const c = visColor(colors[x][0], colors[x][1], colors[x][2]);
@@ -451,7 +489,7 @@ function renderAscii() {
     // magenta/cyan split glow by column position
     let html = "";
     for (let y = 0; y < built.lines.length; y++) {
-      const line = built.lines[y];
+      const line = Array.from(built.lines[y]);
       for (let x = 0; x < line.length; x++) {
         const color = x < line.length / 2 ? "var(--magenta)" : "var(--cyan)";
         html += `<span style="color:${color};text-shadow:0 0 6px ${color}">${escapeHtml(line[x])}</span>`;
@@ -463,7 +501,7 @@ function renderAscii() {
     out.textContent = state.asciiText; // fast path: single assignment
     out.style.textShadow = "0 0 6px currentColor";
   }
-  refreshWizard();
+  dropStego(); // the ASCII and HTML carriers contain this art
 }
 
 const renderAsciiDebounced = debounce(renderAscii, 120);
@@ -476,7 +514,7 @@ function exportAsciiPng() {
   const fs = Math.max(6, s.fontSize + 3); // a touch larger for crisp raster
   const cw = fs * 0.6;
   const ch = fs * s.lineHeight * 1.15;
-  const cols = built.lines[0] ? built.lines[0].length : 1;
+  const cols = built.width;
   const rows = built.lines.length;
   const cvs = document.createElement("canvas");
   cvs.width = Math.ceil(cols * cw) + 20;
@@ -494,17 +532,18 @@ function exportAsciiPng() {
   for (let y = 0; y < rows; y++) {
     const line = built.lines[y];
     if (useColor && built.colorLines) {
-      for (let x = 0; x < line.length; x++) {
+      const chars = Array.from(line);
+      for (let x = 0; x < chars.length; x++) {
         const col = visColor(built.colorLines[y][x][0], built.colorLines[y][x][1], built.colorLines[y][x][2]);
         c.fillStyle = `rgb(${col[0]},${col[1]},${col[2]})`;
-        c.fillText(line[x], 10 + x * cw, 10 + y * ch);
+        c.fillText(chars[x], 10 + x * cw, 10 + y * ch);
       }
     } else {
       c.fillStyle = monoColor;
       c.fillText(line, 10, 10 + y * ch);
     }
   }
-  cvs.toBlob((blob) => downloadBlob(blob, `stegatrix-ascii-${timestamp()}.png`), "image/png");
+  canvasToPng(cvs).then((blob) => downloadBlob(blob, `stegatrix-ascii-${timestamp()}.png`)).catch((e) => toast(e.message, "error"));
 }
 
 /* --- Home demo: hide a real message in the demo image, then show where it went --- */
@@ -614,20 +653,20 @@ function bindDemo() {
   }));
   $("demoForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const out = $("demoSecret"), btn = $("demoReveal");
-    btn.disabled = true;
-    out.className = "secret-out";
-    out.textContent = "Deriving the key and reading the hidden bits…";
-    try {
-      const msg = await openPayloadKeyed(demo.stego, $("demoPassword").value);
-      void out.offsetWidth; // restart the reveal animation on repeat reveals
-      out.textContent = msg;
-      out.classList.add("revealed");
-    } catch (err) {
-      out.textContent = err.message;
-      out.classList.add("failed");
-    }
-    btn.disabled = false;
+    const out = $("demoSecret");
+    await withBusy($("demoReveal"), "Deriving key…", async () => {
+      out.className = "secret-out";
+      out.textContent = "Deriving the key and reading the hidden bits…";
+      try {
+        const msg = await openPayloadKeyed(demo.stego, $("demoPassword").value);
+        void out.offsetWidth; // restart the reveal animation on repeat reveals
+        out.textContent = msg;
+        out.classList.add("revealed");
+      } catch (err) {
+        out.textContent = err.message;
+        out.classList.add("failed");
+      }
+    });
     out.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   });
 }
@@ -652,7 +691,7 @@ function cipherFields(source) {
 
 function updatePayloadMeta() {
   const el = $("payloadMeta");
-  const payload = getPayload();
+  const payload = state.encryptedPayload;
   if (!payload) { el.textContent = ""; return; }
   const bytes = stringToUtf8Bytes(payload).length;
   el.innerHTML = `${bytes.toLocaleString()} bytes · <span class="rdy">ready to hide</span>`;
@@ -662,49 +701,62 @@ async function runEncrypt() {
   const text = $("secret").value;
   if (!text) { toast("Empty secret message.", "error"); return; }
   const mode = state.settings.cipherMode;
-  try {
-    const payload = await applyCipher(mode, text, cipherFields("encrypt"), true);
+  const fields = cipherFields("encrypt");
+  dropPayload();
+  const at = rev;
+  await withBusy($("encryptBtn"), mode === "aes" ? "Deriving key…" : "Encoding…", async () => {
+    const payload = await applyCipher(mode, text, fields, true);
+    if (at !== rev) return;
     state.encryptedPayload = payload;
     $("payloadOut").textContent = payload;
     updatePayloadMeta();
     updateCapacity();
     refreshWizard();
     toast(mode === "aes" ? "Encrypted with AES-GCM." : "Encoded (puzzle mode).", "success");
-  } catch (e) {
-    toast(e.message || "Encryption failed.", "error");
-  }
+  });
 }
 
 async function runDecrypt() {
-  const payload = getPayload();
+  const payload = state.encryptedPayload;
   if (!payload) { toast("No payload to decrypt.", "error"); return; }
+  const at = rev;
   try {
-    $("plainOut").textContent = await applyCipher(null, payload, cipherFields("encrypt"), false);
+    const text = await applyCipher(null, payload, cipherFields("encrypt"), false);
+    if (at !== rev) return;
+    $("plainOut").textContent = text;
     toast("Decrypted.", "success");
   } catch (e) {
     toast(e.message || "Decryption failed.", "error");
   }
 }
 
+// toBlob hands back null when the canvas is past the browser's size limit.
+function canvasToPng(cvs) {
+  return new Promise((resolve, reject) => cvs.toBlob(
+    (blob) => blob ? resolve(blob) : reject(new Error("Your browser couldn't create a PNG this large. Try a smaller image.")),
+    "image/png"
+  ));
+}
+
+// Same name as the source image, so the download doesn't announce itself as a carrier.
+function coverPngName() {
+  const base = (state.coverFile ? state.coverFile.name : "").replace(/\.[^.]*$/, "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "").replace(/^\.+/, "").trim();
+  return (base || "image") + ".png";
+}
+
 // PNG blob of the source image (natural resolution) with the payload embedded.
 // AES payloads use the keyed, marker-free layout; everything else uses the public marker layout.
 async function makeStegoPngBlob(payload) {
   const img = state.imageEl;
-  const cvs = document.createElement("canvas");
-  cvs.width = img.naturalWidth || img.width;
-  cvs.height = img.naturalHeight || img.height;
+  const cvs = flattenCrop(img, 0, 0, img.naturalWidth, img.naturalHeight);
   const c = cvs.getContext("2d");
-  // Flatten onto white: canvas stores premultiplied alpha, which would erase bits in transparent pixels.
-  c.fillStyle = "#fff";
-  c.fillRect(0, 0, cvs.width, cvs.height);
-  c.drawImage(img, 0, 0, cvs.width, cvs.height);
   let imageData;
   try { imageData = c.getImageData(0, 0, cvs.width, cvs.height); }
   catch (e) { throw new Error("Cannot read image pixels for embedding."); }
   if (payloadMode(payload) === "aes") await embedPayloadKeyed(imageData, payload, $("aesPassword").value);
   else embedPayloadInImageData(imageData, payload);
   c.putImageData(imageData, 0, 0);
-  return new Promise((resolve) => cvs.toBlob(resolve, "image/png"));
+  return canvasToPng(cvs);
 }
 
 // Capacity estimator for PNG mode
@@ -714,26 +766,30 @@ function updateCapacity() {
   if (state.settings.stegoMode !== "png") { box.style.display = "none"; return; }
   box.style.display = "block";
   if (!state.imageEl) { box.innerHTML = "<span class='bad'>Load an image to estimate capacity.</span>"; return; }
-  const w = state.imageEl.naturalWidth || state.imageEl.width;
-  const h = state.imageEl.naturalHeight || state.imageEl.height;
-  const capBits = w * h * 3;
-  const capBytes = Math.floor(capBits / 8);
-  const payload = state.encryptedPayload || "";
-  const needBytes = payload ? pngBytesNeeded(payload) : 0;
-  const fits = payload && needBytes <= capBytes;
-  let html = `Capacity: <b>${capBytes.toLocaleString()}</b> bytes (${w}×${h}×3 bits).`;
+  const w = state.imageEl.naturalWidth, h = state.imageEl.naturalHeight;
+  const payload = state.encryptedPayload;
+  const keyed = payloadMode(payload) === "aes";
+  // Compare exactly what embedding checks: ciphertext size for the keyed layout, everything for the marker layout.
+  const capBytes = keyed ? keyedMaxBytes(w * h) : Math.floor(w * h * 3 / 8);
+  let html = `Capacity: <b>${capBytes.toLocaleString()}</b> bytes (${w}×${h} image).`;
   if (payload) {
-    html += fits
-      ? ` Payload needs <b>${needBytes.toLocaleString()}</b> bytes — <span class="ok">fits</span>`
-      : ` Payload needs <b>${needBytes.toLocaleString()}</b> bytes — <span class="bad">too large</span>`;
+    const needBytes = pngBytesNeeded(payload) - (keyed ? 32 : 0); // 32 = salt, length and IV, which the keyed limit already allows for
+    html += ` ${keyed ? "Encrypted message" : "Payload"} needs <b>${needBytes.toLocaleString()}</b> bytes — `
+      + (needBytes <= capBytes ? `<span class="ok">fits</span>` : `<span class="bad">too large</span>`);
   } else {
     html += " <span class='bad'>No payload yet.</span>";
   }
   box.innerHTML = html;
-  warn.textContent = (payload && payloadMode(payload) !== "aes"
+
+  const notes = [payload && !keyed
     ? "Without AES-GCM the PNG carries a public marker, so anyone with Stegatrix can read it. JPEG/WebP compression will also destroy the hidden bits."
-    : "PNG only — JPEG/WebP compression will destroy hidden bits.")
-    + (state.coverAgreement > 0.6 ? " This image is very smooth, so the changed bits will show up in its LSB plane. A noisy photo hides a message better." : "");
+    : "PNG only — JPEG/WebP compression will destroy hidden bits."];
+  if (keyed) {
+    if (state.coverAgreement > 0.6) notes.push("This image is very smooth, so the changed bits will show up in its LSB plane. A noisy photo hides a message better.");
+    if (state.cornerAgreement >= 0.75) notes.push("The top-left corner of this image is too flat, and part of the hidden data always goes there. A different photo would hide it better.");
+    if (state.coverFile && /^image\/(jpeg|webp)$/.test(state.coverFile.type)) notes.push("Good to know: this image was a JPEG or WebP. Compression leaves patterns, so specialised analysis can detect the changes. An image that was never compressed, or one you scaled down first, is safer.");
+  }
+  warn.innerHTML = notes.map((n) => `<p>${n}</p>`).join("");
   warn.className = "warn show";
 }
 
@@ -747,67 +803,72 @@ function extractHtmlPayload(htmlText) {
 }
 
 
-async function downloadStegoPng(payload, after) {
-  let blob;
-  try { blob = await makeStegoPngBlob(payload); }
-  catch (e) { toast(e.message, "error"); return; }
-  downloadBlob(blob, `stegatrix-stego-${timestamp()}.png`);
-  toast("Stego PNG exported.", "success");
-  if (after) after();
-}
-
 function downloadHtmlArtifact(payload, okMsg) {
   downloadText(buildHtmlArtifact(state.asciiText, payload), `stegatrix-artifact-${timestamp()}.html`, "text/html;charset=utf-8");
   toast(okMsg, "success");
 }
 
-function runHide() {
-  const payload = getPayload();
+async function runHide(e) {
+  if (e.detail > 1) return; // second half of a double click: fast modes are already done by then
+  const payload = state.encryptedPayload;
   if (!payload) { toast("Encrypt a message first — no payload to hide.", "error"); return; }
   const mode = state.settings.stegoMode;
   const out = $("stegoOut");
+  if (mode === "png" && !state.imageEl) { toast("No image selected for PNG stego.", "error"); return; }
 
-  if (mode === "ascii") {
-    out.textContent = buildAsciiBlock(state.asciiText, payload);
-    markStegoReady();
-    toast("Payload appended to ASCII block. Copy or export the TXT.", "success");
-  } else if (mode === "png") {
-    if (!state.imageEl) { toast("No image selected for PNG stego.", "error"); return; }
-    downloadStegoPng(payload, () => {
+  dropStego();
+  const at = rev;
+  const keyed = mode === "png" && payloadMode(payload) === "aes";
+  await withBusy($("hideBtn"), keyed ? "Deriving key…" : "Hiding…", async () => {
+    const blob = mode === "png" ? await makeStegoPngBlob(payload) : null;
+    if (at !== rev) return;
+    if (mode === "ascii") {
+      out.textContent = buildAsciiBlock(state.asciiText, payload);
+      toast("Payload appended to ASCII block. Copy or export the TXT.", "success");
+    } else if (mode === "png") {
+      downloadBlob(blob, coverPngName());
       out.textContent = "PNG exported with hidden payload (LSB). Re-import to extract.";
-      markStegoReady();
-    });
-  } else if (mode === "html") {
-    downloadHtmlArtifact(payload, "HTML artifact downloaded.");
-    out.textContent = "Self-contained HTML artifact downloaded (stegatrix-artifact-*.html). It contains the ASCII art plus the embedded payload. Re-import it to recover.";
+      toast("Stego PNG exported.", "success");
+    } else if (mode === "html") {
+      downloadHtmlArtifact(payload, "HTML artifact downloaded.");
+      out.textContent = "Self-contained HTML artifact downloaded (stegatrix-artifact-*.html). It contains the ASCII art plus the embedded payload. Re-import it to recover.";
+    } else if (mode === "zw") {
+      const zw = encodeZeroWidth(payload);
+      const cover = ($("zwCover").value || "").trim() || "hello there";
+      const parts = cover.split(" ");
+      parts[0] = parts[0] + zw;
+      out.textContent = parts.join(" ");
+      toast("Zero-width text ready — use Copy (invisible chars are included).", "warn");
+    }
     markStegoReady();
-  } else if (mode === "zw") {
-    const zw = encodeZeroWidth(payload);
-    const cover = ($("zwCover").value || "").trim() || "hello there";
-    const parts = cover.split(" ");
-    parts[0] = parts[0] + zw;
-    out.textContent = parts.join(" ");
-    markStegoReady();
-    toast("Zero-width text ready — use Copy (invisible chars are included).", "warn");
-  }
+  });
 }
 /* --- Import / Decode --- */
-function showExtracted(payload) {
+// The envelope decides the mode; a PNG without a marker can only be a keyed AES one.
+const carrierMode = () => state.keyedPng ? "aes" : payloadMode(state.extractedPayload);
+
+// The one way to load, replace or clear what Recover works on. Nothing from the previous carrier stays on screen.
+function setCarrier(payload, keyedPng, shown) {
+  rev++;
   state.extractedPayload = payload;
-  state.keyedPng = null;
-  $("extractOut").textContent = payload;
-  $("decMode").value = payloadMode(payload) || "auto"; // envelopes name their mode
-  syncDecUi();
+  state.keyedPng = keyedPng;
+  $("extractOut").textContent = shown;
+  $("recoverOut").textContent = "";
+  $("recoverWarn").className = "warn";
+  $("allowUnverified").checked = false;
+  syncRecoverUi();
   refreshWizard();
+}
+
+function showExtracted(payload, okMsg) {
+  setCarrier(payload, null, payload);
+  if (carrierMode() === "aes") toast(okMsg, "success");
+  else toast("Message found, but it is not encrypted. Anyone could have written it.", "warn");
 }
 
 function showKeyedPng(imageData) {
-  state.extractedPayload = "";
-  state.keyedPng = imageData;
-  $("extractOut").textContent = "No visible payload. If this PNG was hidden with an AES password, continue and enter it.";
-  $("decMode").value = "aes";
-  syncDecUi();
-  refreshWizard();
+  setCarrier("", imageData, "No visible payload. If this PNG was hidden with an AES password, continue and enter it.");
+  toast("PNG loaded. Enter the password on the next step.", "success");
 }
 
 // Try every text carrier in turn: HTML script tag, ASCII block, zero-width, then a bare envelope.
@@ -836,14 +897,11 @@ function handleImportFile(file) {
       let imageData;
       try { imageData = c.getImageData(0, 0, cvs.width, cvs.height); }
       catch (e) { toast("Cannot read PNG pixels.", "error"); return; }
-      try {
-        showExtracted(extractPayloadFromImageData(imageData));
-        toast("Payload extracted from PNG.", "success");
-      } catch (e) {
-        // No public marker: it may be a keyed PNG, which can't be told apart from a plain image without the password.
-        showKeyedPng(imageData);
-        toast("PNG loaded. Enter the password on the next step.", "success");
-      }
+      let payload = "";
+      try { payload = extractPayloadFromImageData(imageData); } catch (e) { /* no public marker */ }
+      if (payloadMode(payload)) showExtracted(payload, "Payload extracted from PNG.");
+      // It may be a keyed PNG, which can't be told apart from a plain image without the password.
+      else showKeyedPng(imageData);
     };
     img.onerror = () => { URL.revokeObjectURL(url); toast("Could not load PNG.", "error"); };
     img.src = url;
@@ -855,8 +913,7 @@ function handleImportFile(file) {
     reader.onload = () => {
       const payload = extractFromText(String(reader.result || ""));
       if (!payload) { toast("No STEGATRIX payload found in file.", "error"); return; }
-      showExtracted(payload);
-      toast("Payload extracted.", "success");
+      showExtracted(payload, "Payload extracted.");
     };
     reader.onerror = () => toast("Could not read file.", "error");
     reader.readAsText(file);
@@ -867,25 +924,24 @@ function handleImportFile(file) {
 }
 
 async function runRecover() {
-  if (state.keyedPng) {
-    const password = $("decPassword").value;
-    if (!password) { toast("Enter the password the PNG was hidden with.", "error"); return; }
-    try {
-      $("recoverOut").textContent = await openPayloadKeyed(state.keyedPng, password);
-      toast("Message recovered.", "success");
-    } catch (e) {
-      toast(e.message, "error");
+  const mode = carrierMode();
+  const fields = cipherFields("recover");
+  if (!mode) { toast("Nothing extracted yet — import an artifact first.", "error"); return; }
+  if (mode !== "aes" && !$("allowUnverified").checked) { toast("This message is not encrypted. Tick the box to show it anyway.", "error"); return; }
+  if (state.keyedPng && !fields.aesPassword) { toast("Enter the password the PNG was hidden with.", "error"); return; }
+  const at = rev;
+  await withBusy($("recoverBtn"), mode === "aes" ? "Deriving key…" : "Decoding…", async () => {
+    const text = state.keyedPng
+      ? await openPayloadKeyed(state.keyedPng, fields.aesPassword)
+      : await applyCipher(null, state.extractedPayload, fields, false);
+    if (at !== rev) return;
+    $("recoverOut").textContent = text;
+    if (mode === "aes") toast("Message recovered.", "success");
+    else {
+      $("recoverWarn").className = "warn show";
+      toast("Message decoded. It was not encrypted, so anyone could have written it.", "warn");
     }
-    return;
-  }
-  const payload = state.extractedPayload;
-  if (!payload) { toast("Nothing extracted yet — import an artifact first.", "error"); return; }
-  try {
-    $("recoverOut").textContent = await applyCipher(null, payload, cipherFields("recover"), false);
-    toast("Message recovered.", "success");
-  } catch (e) {
-    toast(e.message || "Recovery failed.", "error");
-  }
+  });
 }
 
 /* --- Export --- */
@@ -901,14 +957,13 @@ function downloadText(text, filename, mime) {
 }
 
 function exportPayloadJson() {
-  const payload = getPayload();
+  const payload = state.encryptedPayload;
   if (!payload) { toast("No payload — encrypt a message first.", "error"); return; }
   downloadText(payload, `stegatrix-payload-${timestamp()}.json`, "application/json");
   toast("Payload JSON exported.", "success");
 }
 function exportReadme() {
-  const txt = README_TEXT;
-  downloadText(txt, `stegatrix-instructions-${timestamp()}.txt`);
+  downloadText(README_TEXT, `stegatrix-instructions-${timestamp()}.txt`);
   toast("Instructions exported.", "success");
 }
 
@@ -951,8 +1006,12 @@ function syncCipherUi() {
   } else { warn.className = "warn"; }
 }
 
-function syncDecUi() {
-  syncPanelOpts(".dec-opt", "data-decfor", $("decMode").value, false);
+function syncRecoverUi() {
+  const mode = carrierMode();
+  const unverified = !!mode && mode !== "aes";
+  $("importWarn").className = "warn" + (unverified ? " show" : "");
+  $("unverifiedField").hidden = !unverified;
+  syncPanelOpts(".dec-opt", "data-decfor", unverified && !$("allowUnverified").checked ? null : mode, false);
 }
 
 function bindRange(id, key, labelId, fmt) {
@@ -986,14 +1045,8 @@ function init() {
   });
   $("customCharset").addEventListener("input", (e) => { state.settings.customCharset = e.target.value; renderAsciiDebounced(); });
   $("invert").addEventListener("change", (e) => { state.settings.invert = e.target.checked; renderAscii(); });
-  $("colorMode").addEventListener("change", (e) => {
-    if (e.target.checked) { state.settings.theme = "color"; $("theme").value = "color"; }
-    else if (state.settings.theme === "color") { state.settings.theme = "mono"; $("theme").value = "mono"; }
-    renderAscii();
-  });
   $("theme").addEventListener("change", (e) => {
     state.settings.theme = e.target.value;
-    $("colorMode").checked = e.target.value === "color";
     renderAscii();
   });
 
@@ -1006,18 +1059,13 @@ function init() {
   $("exportAsciiPng").addEventListener("click", exportAsciiPng);
 
   // --- Cipher ---
-  $("cipherMode").addEventListener("change", (e) => { state.settings.cipherMode = e.target.value; syncCipherUi(); });
+  $("cipherMode").addEventListener("change", (e) => { state.settings.cipherMode = e.target.value; syncCipherUi(); dropPayload(); });
+  ["secret", "caesarShift", "vigenereKey", "xorKey", "aesPassword"].forEach((id) => $(id).addEventListener("input", dropPayload));
   $("encryptBtn").addEventListener("click", runEncrypt);
   $("decryptBtn").addEventListener("click", runDecrypt);
   $("clearCipher").addEventListener("click", () => {
     $("secret").value = "";
-    $("payloadOut").textContent = "";
-    $("plainOut").textContent = "";
-    state.encryptedPayload = "";
-    state.stegoReady = false;
-    updatePayloadMeta();
-    updateCapacity();
-    refreshWizard();
+    dropPayload();
   });
 
   // --- Stego ---
@@ -1026,10 +1074,13 @@ function init() {
     const warn = $("stegoWarn");
     $("zwCoverField").style.display = e.target.value === "zw" ? "" : "none";
     if (e.target.value === "zw") { warn.textContent = "Experimental: may be stripped by websites, editors, or messengers."; warn.className = "warn show"; }
-    else if (e.target.value === "png") { /* handled by updateCapacity */ }
     else warn.className = "warn";
+    // PNG and HTML are downloaded, so the output box only holds a status line: nothing to copy or save.
+    $("copyStego").hidden = $("saveStegoTxt").hidden = e.target.value === "png" || e.target.value === "html";
     updateCapacity();
+    dropStego();
   });
+  $("zwCover").addEventListener("input", dropStego);
   $("hideBtn").addEventListener("click", runHide);
   $("saveStegoTxt").addEventListener("click", () => {
     const text = $("stegoOut").textContent;
@@ -1040,14 +1091,13 @@ function init() {
 
   // --- Import / decode ---
   $("recoverBtn").addEventListener("click", runRecover);
-  $("decMode").addEventListener("change", syncDecUi);
+  $("allowUnverified").addEventListener("change", syncRecoverUi);
   $("decodePaste").addEventListener("click", () => {
     const text = $("importText").value;
     if (!text) { toast("Paste some artifact text first.", "error"); return; }
     const payload = extractFromText(text);
     if (!payload) { toast("No STEGATRIX payload found in pasted text.", "error"); return; }
-    showExtracted(payload);
-    toast("Payload extracted from pasted text.", "success");
+    showExtracted(payload, "Payload extracted from pasted text.");
   });
 
   // --- Demo image ---
@@ -1055,17 +1105,13 @@ function init() {
 
   // --- Copy buttons (copy the textContent of a target output box) ---
   document.querySelectorAll("[data-copy]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const target = $(btn.getAttribute("data-copy"));
-      copyText(target ? target.textContent : "", { btn });
-    });
+    btn.addEventListener("click", () => copyText($(btn.getAttribute("data-copy")).textContent, { btn }));
   });
 
   // --- Password show/hide toggles ---
   document.querySelectorAll(".pw-toggle").forEach((btn) => {
     btn.addEventListener("click", () => {
       const input = $(btn.getAttribute("data-target"));
-      if (!input) return;
       const show = input.type === "password";
       input.type = show ? "text" : "password";
       btn.textContent = show ? "hide" : "show";
@@ -1078,11 +1124,11 @@ function init() {
 
   $("puzzleModes").addEventListener("change", (e) => {
     $("cipherModeField").hidden = !e.target.checked;
-    if (!e.target.checked) { $("cipherMode").value = "aes"; state.settings.cipherMode = "aes"; syncCipherUi(); }
+    if (!e.target.checked && state.settings.cipherMode !== "aes") { $("cipherMode").value = state.settings.cipherMode = "aes"; syncCipherUi(); dropPayload(); }
   });
 
   syncCipherUi();
-  syncDecUi();
+  syncRecoverUi();
   bindWizard();
   bindDemo();
   goTo("home");
