@@ -37,7 +37,7 @@ You can do the same with your own image.
 - In a PNG, the fact that there is a message, but only from casual and classic checks. Modern statistical analysis can still find one.
 - The text and web page carriers hide nothing. They just hold an encrypted message.
 
-The [threat model](docs/threat-model.md) has the full list of limits. To report a vulnerability, see [SECURITY.md](SECURITY.md).
+There are [more limits](docs/how-it-works.md#limits) if you plan to rely on it.
 
 ## Run it yourself
 

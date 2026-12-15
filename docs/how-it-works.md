@@ -50,6 +50,16 @@ The iteration count is fixed at 600,000 because there is nowhere to store it. Th
 - HTML page: the envelope as a JSON string in `<script type="application/json" id="stegatrix-payload">`, with every `<` written as `\u003c`.
 - Zero-width text: U+2063 twice, then one character per bit, U+200B for 0 and U+200C for 1.
 
+## Limits
+
+A strong password protects what an AES message says. There is no strength check, and PBKDF2 only slows guessing down. Stegatrix does not protect against:
+
+- **Detection by modern analysis.** Moving values by 1 avoids the pair patterns that chi-square, RS and sample-pairs analysis look for. Histogram and machine-learning methods can still detect it, more easily the more you hide, so keep messages small next to the image. I haven't run these tools against Stegatrix output.
+- **Smooth images.** In a noisy photo the lowest bits already look random. In a flat graphic, a gradient or a screenshot they form clean patterns, and the changes stand out. The app measures this, and checks the top-left corner separately because the salt always goes there.
+- **Images that were JPEGs.** Most photos are. Compression leaves a block pattern in the pixels, and changes that don't fit it can be detected even when there are few of them. The app warns about JPEG and WebP sources. An image that was never compressed, or one you scaled down first, is a better cover.
+- **Someone who has the original image.** Comparing the two shows every change.
+- **Message length in text carriers.** The payload's size gives it away. Keyed PNGs mask it.
+
 ## Design decisions
 
 - **No build step, no dependencies.** Two classic scripts and a stylesheet. ES modules don't load from `file://`, and the app has to work offline from a folder.
